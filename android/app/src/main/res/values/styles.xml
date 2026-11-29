@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Daylight Iris (#F7F7FB) launch & window background in Light mode -->
+    <style name="LaunchTheme" parent="@android:style/Theme.Light.NoTitleBar">
+        <item name="android:colorBackground">#F7F7FB</item>
+        <item name="android:windowBackground">@drawable/launch_background</item>
+    </style>
+    <style name="NormalTheme" parent="@android:style/Theme.Light.NoTitleBar">
+        <item name="android:colorBackground">#F7F7FB</item>
+        <item name="android:windowBackground">?android:colorBackground</item>
+    </style>
+</resources>

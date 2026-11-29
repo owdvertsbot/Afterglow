@@ -1,0 +1,71 @@
+# Miscellaneous
+*.class
+*.log
+*.pyc
+*.swp
+.DS_Store
+.atom/
+.build/
+.buildlog/
+.history
+.svn/
+.swiftpm/
+migrate_working_dir/
+
+# Secrets & Signing Credentials (Never Commit)
+.env
+.env.*
+!.env.example
+*.jks
+*.keystore
+key.properties
+google-services.json
+GoogleService-Info.plist
+
+# IntelliJ related
+*.iml
+*.ipr
+*.iws
+.idea/
+
+# Flutter/Dart/Pub related
+**/doc/api/
+**/ios/Flutter/.last_build_id
+.dart_tool/
+.flutter-plugins-dependencies
+.pub-cache/
+.pub/
+/build/
+/coverage/
+
+# Golden test failure diffs
+**/failures/
+
+# Symbolication & Obfuscation related
+app.*.symbols
+app.*.map.json
+
+# Android & Gradle caches
+/android/app/debug
+/android/app/profile
+/android/app/release
+.gradle/
+.kotlin/
+.android/
+
+# Widget Preview related
+.widget_preview/
+
+# Local workspace / devbox home caches
+.dart-tool/
+.dartServer/
+.gitconfig
+.gemini/
+.cache/
+.config/
+.local/
+.bashrc
+.bash_logout
+.bash_history
+.profile
+/upload/

@@ -3,15 +3,14 @@ import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../../core/application/tracking_providers.dart';
-import '../../../core/data/fixtures/local_preview_catalogue.dart';
 import '../../../core/domain/domain.dart';
 import '../../../core/presentation/media_artwork_helper.dart';
 import '../../../core/presentation/quick_action_sheet.dart';
 import '../../../core/presentation/watch_log_sheet.dart';
 import '../../../design_system/design_system.dart';
 
-/// Primary `Home` Discovery & *Continue Watching* screen wired to live local
-/// SQLite tracking state.
+/// Primary `Home` Discovery & *Currently Watching* screen wired to curated
+/// discovery providers (`M-7` / `M-8`) and live local SQLite tracking state.
 class HomeScreen extends ConsumerStatefulWidget {
   const HomeScreen({super.key});
 
@@ -33,9 +32,9 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
 
   bool _matchesCategory(MediaWork work) {
     return switch (_selectedCategory) {
-      'Movies' => work.mediaType == MediaType.movie && !work.isAnime,
-      'Series' => work.mediaType == MediaType.tv && !work.isAnime,
-      'Anime' => work.isAnime,
+      'Movies' => MediaCategoryFilter.movies.matches(work),
+      'Series' => MediaCategoryFilter.series.matches(work),
+      'Anime' => MediaCategoryFilter.anime.matches(work),
       'Under 2h' => work.isUnderTwoHours,
       _ => true,
     };
@@ -43,8 +42,8 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final AsyncValue<List<TrackedMediaItem>> catalogueAsync = ref.watch(
-      trackedCatalogueProvider,
+    final AsyncValue<HomeDiscoveryData> discoveryAsync = ref.watch(
+      homeDiscoveryDataProvider,
     );
     final bool preferOriginal =
         ref.watch(userPreferencesProvider).asData?.value.preferOriginalTitles ??
@@ -60,7 +59,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
         ? AfterglowSpacing.floatingDockClearance
         : AfterglowSpacing.xxl;
 
-    return catalogueAsync.when(
+    return discoveryAsync.when(
       loading: () =>
           _HomeLoadingView(gutter: gutter, bottomClearance: bottomClearance),
       error: (Object error, _) => SingleChildScrollView(
@@ -77,10 +76,15 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
               ? error.userMessage
               : 'Your local library could not be opened right now.',
           primaryActionLabel: 'Retry',
-          onPrimaryAction: () => ref.invalidate(trackedCatalogueProvider),
+          onPrimaryAction: () {
+            ref.invalidate(discoveryFeedProvider);
+            ref.invalidate(trackedOverlayMapProvider);
+            ref.invalidate(personalLibraryItemsProvider);
+          },
         ),
       ),
-      data: (List<TrackedMediaItem> allItems) {
+      data: (HomeDiscoveryData discovery) {
+        final List<TrackedMediaItem> allItems = discovery.curatedItems;
         if (allItems.isEmpty) {
           return SingleChildScrollView(
             padding: EdgeInsets.fromLTRB(
@@ -100,22 +104,15 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
           );
         }
 
-        final Map<String, TrackedMediaItem> byId = <String, TrackedMediaItem>{
-          for (final TrackedMediaItem item in allItems) item.work.id: item,
-        };
-        final List<TrackedMediaItem> spotlights = <TrackedMediaItem>[
-          for (final String id in LocalPreviewCatalogue.spotlightIds)
-            if (byId[id] != null) byId[id]!,
-        ];
-        final List<TrackedMediaItem> effectiveSpotlights = spotlights.isNotEmpty
-            ? spotlights
+        final List<TrackedMediaItem> effectiveSpotlights =
+            discovery.spotlightItems.isNotEmpty
+            ? discovery.spotlightItems
             : allItems.take(3).toList(growable: false);
         final TrackedMediaItem activeSpotlight =
             effectiveSpotlights[_spotlightIndex % effectiveSpotlights.length];
 
-        final List<TrackedMediaItem> watchingNow = allItems
-            .where((TrackedMediaItem item) => item.isWatching)
-            .toList(growable: false);
+        final List<TrackedMediaItem> watchingNow =
+            discovery.currentlyWatchingItems;
         final List<TrackedMediaItem> filtered = allItems
             .where((TrackedMediaItem item) => _matchesCategory(item.work))
             .toList(growable: false);
@@ -185,7 +182,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                 ),
               ),
 
-              // 3. Live Currently Watching Rail (when the user has active 'watching' titles)
+              // 3. Live Currently Watching Rail (no fabricated progress percentage — H-3)
               if (watchingNow.isNotEmpty) ...<Widget>[
                 const SizedBox(height: AfterglowSpacing.lg),
                 Padding(
@@ -214,9 +211,11 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                               watchingNow[i].work.mediumBadgeLabel,
                               if (watchingNow[i].work.formattedDuration != null)
                                 watchingNow[i].work.formattedDuration!,
+                              if (watchingNow[i].watchCount > 0)
+                                'Logged ${watchingNow[i].watchCount}×',
                             ].join(' • '),
-                            progress: 0.5,
-                            progressLabel: 'In Progress',
+                            progress: null,
+                            progressLabel: 'Watching',
                             assetPath: watchingNow[i].work.isBundledBackdrop
                                 ? watchingNow[i].work.backdropPath
                                 : (watchingNow[i].work.isBundledPoster
@@ -224,7 +223,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                                       : null),
                             isCompleted: false,
                             actionSemanticLabel:
-                                'Log viewing or mark ${watchingNow[i].work.title} completed',
+                                'Log viewing for ${watchingNow[i].work.title}',
                             onTap: () =>
                                 context.push('/work/${watchingNow[i].work.id}'),
                             onActionTap: () => showAfterglowWatchLogSheet(
@@ -304,6 +303,10 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                                 statusMarker: MediaArtworkHelper.markerForItem(
                                   item,
                                 ),
+                                bookmarkSemanticLabel:
+                                    MediaArtworkHelper.cornerActionLabelForItem(
+                                      item,
+                                    ),
                                 onTap: () =>
                                     context.push('/work/${item.work.id}'),
                                 onLongPress: () =>
@@ -312,7 +315,11 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                                       workId: item.work.id,
                                     ),
                                 onBookmarkTap: () =>
-                                    actions.toggleWatchlist(item.work),
+                                    MediaArtworkHelper.triggerCornerAction(
+                                      context,
+                                      item: item,
+                                      actions: actions,
+                                    ),
                               ),
                             );
                           },

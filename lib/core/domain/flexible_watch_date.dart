@@ -247,6 +247,46 @@ final class FlexibleWatchDate {
     };
   }
 
+  /// Returns `true` if this viewing date lies strictly in the future relative to
+  /// the calendar day of [referenceDate] (`M-5`).
+  bool isAfterDate(DateTime referenceDate) {
+    final int refYear = referenceDate.year;
+    final int refMonth = referenceDate.month;
+    final int refDay = referenceDate.day;
+    return switch (precision) {
+      WatchDatePrecision.unknownPast => false,
+      WatchDatePrecision.yearOnly => year! > refYear,
+      WatchDatePrecision.yearMonth =>
+        year! > refYear || (year! == refYear && month! > refMonth),
+      WatchDatePrecision.exactDay =>
+        year! > refYear ||
+            (year! == refYear && month! > refMonth) ||
+            (year! == refYear && month! == refMonth && day! > refDay),
+    };
+  }
+
+  /// Throws a user-friendly [DomainValidationException] when this date lies in
+  /// the future relative to [referenceDate] (`M-5`).
+  void ensureNotInFuture(DateTime referenceDate) {
+    if (!isAfterDate(referenceDate)) {
+      return;
+    }
+    throw switch (precision) {
+      WatchDatePrecision.yearOnly => const DomainValidationException(
+        'Viewing year cannot be in the future.',
+        field: 'watchDate',
+      ),
+      WatchDatePrecision.yearMonth => const DomainValidationException(
+        'Viewing month cannot be in the future.',
+        field: 'watchDate',
+      ),
+      _ => const DomainValidationException(
+        'Viewing date cannot be in the future.',
+        field: 'watchDate',
+      ),
+    };
+  }
+
   /// Ascending chronological comparison (oldest `< 0`, newest `> 0`) without
   /// fabricating stored dates:
   /// - `unknownPast` precedes dated entries in ascending historical order.

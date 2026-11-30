@@ -38,6 +38,10 @@ abstract final class RowMappers {
       accountUserId: row.accountUserId,
       workId: row.workId,
       status: TrackingStatus.tryFromStorageKey(row.status),
+      isStatusAutoFromLog: row.isStatusAutoFromLog,
+      statusPriorToAutoLog: TrackingStatus.tryFromStorageKey(
+        row.statusPriorToAutoLog,
+      ),
       isFavourite: row.isFavourite,
       rating: HalfStarRating.tryFromSteps(row.ratingSteps),
       deletedAtMs: row.deletedAt,

@@ -24,14 +24,14 @@ flowchart TD
 ## 2. Mandatory Test Coverage Per Layer
 
 1. **Layer 1 — Pure Domain Unit Tests (`test/core/domain/**`):**
-   - `HalfStarRating` (`1..10` integer steps ↔ `0.5★..5.0★`), `FlexibleWatchDate` validation & chronological sorting (`exact_day`, `year_month`, `year_only`, `unknown_past` with zero fabricated dates), rewatch derivation, `SeriesProgressCalculator` (aired vs. unaired episodes, `Season 0` specials), `SpoilerVisibilityPolicy`, and `TitleDisplayResolver` (`prefer_original_titles`).
-2. **Layer 2 — Local SQLite (`Drift`), Sync & Account-Linking Tests (`test/core/sync/**`):**
-   - Executed against real in-memory `sqlite3` (`NativeDatabase.memory()`):
-     - Local-only (`account_user_id IS NULL`) persistence and partial-unique-index enforcement across simulated cold restarts.
-     - `account_user_id IS NULL → New Account` atomic claim and outbox enqueue (including rollback safety on simulated error).
-     - `account_user_id IS NULL → Existing Account` non-destructive union merge vs. keep-separate isolation.
-     - Guarded sign-out detection when `sync_outbox` has pending offline mutations.
-     - Field-level conflict resolution (`rating` on Device A + `is_favourite` on Device B), `server_change_seq` delta pulls, soft-delete tombstones (`deleted_at` / `is_watched = FALSE`), and duplicate `op_id` retry idempotency.
+   - `HalfStarRating` (`1..10` integer steps ↔ `0.5★..5.0★`), `FlexibleWatchDate` validation, non-future bounds & chronological sorting (`exact_day`, `year_month`, `year_only`, `unknown_past` with zero fabricated dates), rewatch derivation, `SeriesProgressCalculator` (aired vs. unaired episodes, `Season 0` specials), `SpoilerVisibilityPolicy`, and `MediaWork` title/category resolution (`prefer_original_titles`, `MediaCategoryFilter`).
+2. **Layer 2 — Local SQLite (`Drift`), Migrations, Sync & Account-Linking Tests (`test/core/data/**`, `test/core/sync/**`):**
+   - Executed against real in-memory and file-backed `sqlite3` (`NativeDatabase`):
+     - Local-only (`account_user_id IS NULL`) persistence, `v1 → v2 → v3` schema migrations, composite `(media_type, tmdb_id)` catalogue upsert reconciliation, independent Collection vs. Viewing History membership, auto-status log reconciliation, and partial-unique-index enforcement across simulated cold restarts.
+     - `account_user_id IS NULL → New Account` atomic claim and outbox enqueue (including rollback safety on simulated error — Milestone 6).
+     - `account_user_id IS NULL → Existing Account` non-destructive union merge vs. keep-separate isolation (Milestone 6).
+     - Guarded sign-out detection when `sync_outbox` has pending offline mutations (Milestone 6).
+     - Field-level conflict resolution (`rating` on Device A + `is_favourite` on Device B), `server_change_seq` delta pulls, soft-delete tombstones (`deleted_at` / `is_watched = FALSE`), and duplicate `op_id` retry idempotency (Milestone 6).
 3. **Layer 3 — Edge Function Contract Tests (`supabase/functions/**/test.ts`):**
    - `deno test` against recorded TMDB fixtures: Movie/TV/Season normalisation, passive `imdb_id`/`tvdb_id` extraction, missing-poster fallbacks, and per-IP/per-JWT rate-limit responses.
 4. **Layer 4 — PostgreSQL Schema, RPC & RLS Security Suite (`supabase/tests/*.sql`):**

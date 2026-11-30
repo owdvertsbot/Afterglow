@@ -86,7 +86,12 @@ Future<void> _pumpM2GoldenApp(
 
   await tester.pumpWidget(
     ProviderScope(
-      overrides: [afterglowDatabaseProvider.overrideWithValue(db)],
+      overrides: [
+        afterglowDatabaseProvider.overrideWithValue(db),
+        currentLocalDateBuilderProvider.overrideWithValue(
+          () => DateTime(2026, 11, 30),
+        ),
+      ],
       child: const AfterglowApp(),
     ),
   );

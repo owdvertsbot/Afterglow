@@ -56,6 +56,7 @@ class PosterCard extends StatefulWidget {
     this.onTap,
     this.onLongPress,
     this.onBookmarkTap,
+    this.bookmarkSemanticLabel,
   });
 
   final String title;
@@ -76,6 +77,7 @@ class PosterCard extends StatefulWidget {
   final VoidCallback? onTap;
   final VoidCallback? onLongPress;
   final VoidCallback? onBookmarkTap;
+  final String? bookmarkSemanticLabel;
 
   @override
   State<PosterCard> createState() => _PosterCardState();
@@ -207,14 +209,19 @@ class _PosterCardState extends State<PosterCard> {
             onBookmarkTap: widget.onBookmarkTap,
           );
 
+    final String resolvedCornerLabel =
+        widget.bookmarkSemanticLabel ??
+        switch (widget.statusMarker) {
+          PosterStatusMarker.watchlisted => 'Remove from Watchlist',
+          PosterStatusMarker.none => 'Save to Watchlist',
+          _ => 'Open quick tracking options',
+        };
+
     final Map<CustomSemanticsAction, VoidCallback> customActions =
         <CustomSemanticsAction, VoidCallback>{
           if (widget.onBookmarkTap != null)
-            CustomSemanticsAction(
-              label: widget.statusMarker == PosterStatusMarker.watchlisted
-                  ? 'Remove from Watchlist'
-                  : 'Save to Watchlist',
-            ): widget.onBookmarkTap!,
+            CustomSemanticsAction(label: resolvedCornerLabel):
+                widget.onBookmarkTap!,
           if (widget.onLongPress != null)
             const CustomSemanticsAction(label: 'Quick tracking actions'):
                 _handleLongPress,
@@ -392,119 +399,139 @@ class _IntegratedFooterBody extends StatelessWidget {
             // 100% unobstructed theatrical poster artwork — zero corner stickers
             posterArtwork,
             if (showCaption)
-              Padding(
-                padding: const EdgeInsets.fromLTRB(12, 10, 10, 12),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  mainAxisSize: MainAxisSize.min,
-                  children: <Widget>[
-                    Row(
+              Stack(
+                children: <Widget>[
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(12, 10, 10, 12),
+                    child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
+                      mainAxisSize: MainAxisSize.min,
                       children: <Widget>[
-                        Expanded(
-                          child: ConstrainedBox(
-                            constraints: BoxConstraints(
-                              minHeight: twoLineTitleMinHeight,
-                            ),
-                            child: Align(
-                              alignment: Alignment.topLeft,
-                              child: Text(
-                                title,
-                                maxLines: 2,
-                                overflow: TextOverflow.ellipsis,
-                                style: context.afterglowType.cardTitle.copyWith(
-                                  fontSize: 14.5,
-                                  height: 19 / 14.5,
+                        Row(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: <Widget>[
+                            Expanded(
+                              child: ConstrainedBox(
+                                constraints: BoxConstraints(
+                                  minHeight: twoLineTitleMinHeight,
                                 ),
-                              ),
-                            ),
-                          ),
-                        ),
-                        if (showActionPill) ...<Widget>[
-                          const SizedBox(width: 8),
-                          GestureDetector(
-                            behavior: HitTestBehavior.opaque,
-                            onTap: onBookmarkTap,
-                            child: Padding(
-                              padding: const EdgeInsets.only(top: 1),
-                              child: DecoratedBox(
-                                decoration: BoxDecoration(
-                                  color: pillBg,
-                                  borderRadius: BorderRadius.circular(10),
-                                  border: !hasFilledBadge
-                                      ? Border.all(
-                                          color: isWatching
-                                              ? colors.accentHighlight
-                                                    .withValues(alpha: 0.40)
-                                              : colors.borderHairline,
-                                          width: AfterglowSpacing.hairlineWidth,
-                                        )
-                                      : null,
-                                ),
-                                child: SizedBox(
-                                  width: 32,
-                                  height: 32,
-                                  child: Icon(
-                                    pillIcon,
-                                    size: 16,
-                                    color: pillFg,
+                                child: Align(
+                                  alignment: Alignment.topLeft,
+                                  child: Text(
+                                    title,
+                                    maxLines: 2,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: context.afterglowType.cardTitle
+                                        .copyWith(
+                                          fontSize: 14.5,
+                                          height: 19 / 14.5,
+                                        ),
                                   ),
                                 ),
                               ),
                             ),
+                            if (showActionPill) ...<Widget>[
+                              const SizedBox(width: 8),
+                              IgnorePointer(
+                                child: Padding(
+                                  padding: const EdgeInsets.only(top: 1),
+                                  child: DecoratedBox(
+                                    decoration: BoxDecoration(
+                                      color: pillBg,
+                                      borderRadius: BorderRadius.circular(10),
+                                      border: !hasFilledBadge
+                                          ? Border.all(
+                                              color: isWatching
+                                                  ? colors.accentHighlight
+                                                        .withValues(alpha: 0.40)
+                                                  : colors.borderHairline,
+                                              width: AfterglowSpacing
+                                                  .hairlineWidth,
+                                            )
+                                          : null,
+                                    ),
+                                    child: SizedBox(
+                                      width: 32,
+                                      height: 32,
+                                      child: Icon(
+                                        pillIcon,
+                                        size: 16,
+                                        color: pillFg,
+                                      ),
+                                    ),
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ],
+                        ),
+                        if (metadataLine.isNotEmpty ||
+                            rating != null ||
+                            isFavourite) ...<Widget>[
+                          const SizedBox(height: 6),
+                          Row(
+                            children: <Widget>[
+                              if (metadataLine.isNotEmpty)
+                                Expanded(
+                                  child: Text(
+                                    metadataLine,
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: context
+                                        .afterglowType
+                                        .subtitleOriginal
+                                        .copyWith(fontSize: 12),
+                                  ),
+                                ),
+                              if (isFavourite) ...<Widget>[
+                                if (metadataLine.isNotEmpty)
+                                  const SizedBox(width: 4),
+                                Icon(
+                                  Icons.favorite_rounded,
+                                  size: 12,
+                                  color: colors.statusDanger,
+                                ),
+                              ],
+                              if (rating != null) ...<Widget>[
+                                if (metadataLine.isNotEmpty || isFavourite)
+                                  const SizedBox(width: 5),
+                                Icon(
+                                  Icons.star_rounded,
+                                  size: 13,
+                                  color: colors.ratingStarIcon,
+                                ),
+                                const SizedBox(width: 2),
+                                Text(
+                                  rating!.toStringAsFixed(1),
+                                  style: context.afterglowType.metaTabular
+                                      .copyWith(
+                                        fontSize: 11.5,
+                                        color: isPersonalRating
+                                            ? colors.ratingStar
+                                            : colors.textSecondary,
+                                      ),
+                                ),
+                              ],
+                            ],
                           ),
                         ],
                       ],
                     ),
-                    if (metadataLine.isNotEmpty ||
-                        rating != null ||
-                        isFavourite) ...<Widget>[
-                      const SizedBox(height: 6),
-                      Row(
-                        children: <Widget>[
-                          if (metadataLine.isNotEmpty)
-                            Expanded(
-                              child: Text(
-                                metadataLine,
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                style: context.afterglowType.subtitleOriginal
-                                    .copyWith(fontSize: 12),
-                              ),
-                            ),
-                          if (isFavourite) ...<Widget>[
-                            if (metadataLine.isNotEmpty)
-                              const SizedBox(width: 4),
-                            Icon(
-                              Icons.favorite_rounded,
-                              size: 12,
-                              color: colors.statusDanger,
-                            ),
-                          ],
-                          if (rating != null) ...<Widget>[
-                            if (metadataLine.isNotEmpty || isFavourite)
-                              const SizedBox(width: 5),
-                            Icon(
-                              Icons.star_rounded,
-                              size: 13,
-                              color: colors.ratingStarIcon,
-                            ),
-                            const SizedBox(width: 2),
-                            Text(
-                              rating!.toStringAsFixed(1),
-                              style: context.afterglowType.metaTabular.copyWith(
-                                fontSize: 11.5,
-                                color: isPersonalRating
-                                    ? colors.ratingStar
-                                    : colors.textSecondary,
-                              ),
-                            ),
-                          ],
-                        ],
+                  ),
+                  if (showActionPill && onBookmarkTap != null)
+                    Positioned(
+                      top: 3,
+                      right: 2,
+                      width: AfterglowSpacing.minTouchTarget,
+                      height: AfterglowSpacing.minTouchTarget,
+                      child: GestureDetector(
+                        key: ValueKey<String>('poster_corner_hit_$title'),
+                        behavior: HitTestBehavior.opaque,
+                        onTap: onBookmarkTap,
+                        child: const SizedBox.expand(),
                       ),
-                    ],
-                  ],
-                ),
+                    ),
+                ],
               ),
           ],
         ),

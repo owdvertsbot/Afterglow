@@ -85,6 +85,7 @@ class TitleTrackingScreen extends ConsumerWidget {
                 onPressed: () => showAfterglowQuickActionSheet(
                   context,
                   workId: loaded.work.id,
+                  isOnDetailScreen: true,
                 ),
               ),
             ),
@@ -395,7 +396,7 @@ class TitleTrackingScreen extends ConsumerWidget {
                                 rating: item.personalRating,
                                 semanticLabel:
                                     'Personal rating for ${work.title}',
-                                onChanged: (HalfStarRating? next) {
+                                onChangeCommitted: (HalfStarRating? next) {
                                   actions.setRating(
                                     work,
                                     next,

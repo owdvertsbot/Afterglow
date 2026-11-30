@@ -276,5 +276,125 @@ void main() {
         expect(frieren.formattedDuration, '28 Eps');
       },
     );
+
+    test('MediaCategoryFilter matches movies, series, and anime consistently across films and TV (M-4)', () {
+      const MediaWork liveMovie = MediaWork(
+        id: '018f0000-0000-7000-8000-000000000001',
+        mediaType: MediaType.movie,
+        tmdbId: 693134,
+        title: 'Dune: Part Two',
+        genres: <String>['Sci-Fi'],
+        updatedAtMs: 1,
+      );
+      const MediaWork animeFilm = MediaWork(
+        id: '018f0000-0000-7000-8000-000000000012',
+        mediaType: MediaType.movie,
+        tmdbId: 129,
+        title: 'Spirited Away',
+        originalLanguage: 'ja',
+        genres: <String>['Anime', 'Animation'],
+        updatedAtMs: 1,
+      );
+      const MediaWork animeSeries = MediaWork(
+        id: '018f0000-0000-7000-8000-000000000005',
+        mediaType: MediaType.tv,
+        tmdbId: 209867,
+        title: 'Frieren',
+        originalLanguage: 'ja',
+        genres: <String>['Anime', 'Fantasy'],
+        updatedAtMs: 1,
+      );
+
+      expect(MediaCategoryFilter.movies.matches(liveMovie), isTrue);
+      expect(MediaCategoryFilter.movies.matches(animeFilm), isTrue);
+      expect(MediaCategoryFilter.movies.matches(animeSeries), isFalse);
+
+      expect(MediaCategoryFilter.series.matches(animeSeries), isTrue);
+      expect(MediaCategoryFilter.series.matches(animeFilm), isFalse);
+
+      expect(MediaCategoryFilter.anime.matches(animeFilm), isTrue);
+      expect(MediaCategoryFilter.anime.matches(animeSeries), isTrue);
+      expect(MediaCategoryFilter.anime.matches(liveMovie), isFalse);
+    });
+  });
+
+  group('Milestone 2.1 Future-Date Validation & Collection Independence', () {
+    test('ensureNotInFuture accepts today and past dates and rejects tomorrow, next month, and next year (M-5)', () {
+      final DateTime ref = DateTime(2026, 4, 15);
+
+      // Today, past month, current year, and unknown_past are valid
+      FlexibleWatchDate.exactDay(
+        year: 2026,
+        month: 4,
+        day: 15,
+      ).ensureNotInFuture(ref);
+      FlexibleWatchDate.yearMonth(year: 2026, month: 4).ensureNotInFuture(ref);
+      FlexibleWatchDate.yearOnly(year: 2026).ensureNotInFuture(ref);
+      const FlexibleWatchDate.unknownPast().ensureNotInFuture(ref);
+
+      // Tomorrow rejected
+      expect(
+        () => FlexibleWatchDate.exactDay(
+          year: 2026,
+          month: 4,
+          day: 16,
+        ).ensureNotInFuture(ref),
+        throwsA(isA<DomainValidationException>()),
+      );
+      // Next month rejected
+      expect(
+        () => FlexibleWatchDate.yearMonth(
+          year: 2026,
+          month: 5,
+        ).ensureNotInFuture(ref),
+        throwsA(isA<DomainValidationException>()),
+      );
+      // Next year rejected
+      expect(
+        () => FlexibleWatchDate.yearOnly(year: 2027).ensureNotInFuture(ref),
+        throwsA(isA<DomainValidationException>()),
+      );
+    });
+
+    test('TrackedMediaItem separates active Collection membership from Viewing History and avoids false TV completion (H-2 & H-3)', () {
+      const MediaWork tvWork = MediaWork(
+        id: '018f0000-0000-7000-8000-000000000004',
+        mediaType: MediaType.tv,
+        tmdbId: 95396,
+        title: 'Severance',
+        updatedAtMs: 1,
+      );
+      final ResolvedWatchLog log = ResolvedWatchLog(
+        log: WatchLog(
+          id: '018f0000-0000-7000-8000-000000000301',
+          workId: tvWork.id,
+          watchDate: FlexibleWatchDate.yearOnly(year: 2025),
+          createdAtMs: 100,
+          clientEditedAtMs: 100,
+        ),
+        viewingNumber: 1,
+        isRewatch: false,
+      );
+
+      // Soft-deleted entry + active watch log -> NOT in active Collection, HAS viewing history, NOT completed TV!
+      final TrackedMediaItem uncollectedWithHistory = TrackedMediaItem(
+        work: tvWork,
+        entry: UserMediaEntry(
+          workId: tvWork.id,
+          deletedAtMs: 200,
+          addedAtMs: 100,
+          statusClientEditedAtMs: 200,
+          favouriteClientEditedAtMs: 200,
+          ratingClientEditedAtMs: 200,
+        ),
+        watchLogs: <ResolvedWatchLog>[log],
+      );
+
+      expect(uncollectedWithHistory.isInCollection, isFalse);
+      expect(uncollectedWithHistory.hasTrackingEntry, isFalse);
+      expect(uncollectedWithHistory.hasViewingHistory, isTrue);
+      expect(uncollectedWithHistory.hasAnyPersonalActivity, isTrue);
+      expect(uncollectedWithHistory.hasBeenWatched, isFalse);
+    });
   });
 }

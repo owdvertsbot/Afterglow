@@ -257,4 +257,8 @@ abstract final class LocalPreviewCatalogue {
     '018f0000-0000-7000-8000-000000000002', // Spider-Man: Across the Spider-Verse
     '018f0000-0000-7000-8000-000000000008', // Blade Runner 2049
   ];
+
+  static final List<String> curatedDiscoveryIds = seedWorks
+      .map((MediaWork w) => w.id)
+      .toList(growable: false);
 }

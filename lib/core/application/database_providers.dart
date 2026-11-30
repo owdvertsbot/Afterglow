@@ -25,9 +25,17 @@ final Provider<CatalogueRepository> catalogueRepositoryProvider =
       return DriftCatalogueRepository(ref.watch(afterglowDatabaseProvider));
     });
 
+/// Injectable local wall-clock calendar source (`M-5`), defaulting to
+/// [DateTime.now] at runtime and overridable in golden/unit tests.
+final Provider<DateTime Function()> currentLocalDateBuilderProvider =
+    Provider<DateTime Function()>((Ref ref) => DateTime.now);
+
 final Provider<LibraryRepository> libraryRepositoryProvider =
     Provider<LibraryRepository>((Ref ref) {
-      return DriftLibraryRepository(ref.watch(afterglowDatabaseProvider));
+      return DriftLibraryRepository(
+        ref.watch(afterglowDatabaseProvider),
+        localDateClock: ref.watch(currentLocalDateBuilderProvider),
+      );
     });
 
 final Provider<PreferencesRepository> preferencesRepositoryProvider =

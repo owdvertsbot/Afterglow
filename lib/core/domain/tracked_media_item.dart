@@ -37,19 +37,38 @@ final class TrackedMediaItem {
   /// Derived total number of active logged viewings (`0, 1, 2...`).
   int get watchCount => watchLogs.length;
 
-  /// Whether the viewer has either marked this work `Completed` or recorded at
-  /// least one viewing log.
-  bool get hasBeenWatched => isCompleted || watchLogs.isNotEmpty;
+  /// Whether a non-deleted `user_media_entries` tracking record exists.
+  bool get hasTrackingEntry => entry != null && !entry!.isDeleted;
 
-  /// Whether this title appears in the viewer's Personal Library (any active
-  /// tracking status, favourite, personal rating, or viewing log).
-  bool get isInPersonalLibrary =>
-      (entry != null && entry!.isActiveInCollection) || watchLogs.isNotEmpty;
+  /// Whether at least one non-deleted viewing log exists in `watch_logs`.
+  bool get hasViewingHistory => watchLogs.isNotEmpty;
+
+  /// Whether the work as a whole has been completed (`status == completed`, or
+  /// for a standalone movie, at least one viewing log exists).
+  ///
+  /// For TV series prior to Milestone 5 episode tracking (`H-3`), a single
+  /// viewing log never implies the entire multi-season series is completed.
+  bool get hasBeenWatched =>
+      isCompleted ||
+      (work.mediaType == MediaType.movie && watchLogs.isNotEmpty);
+
+  /// Active Collection membership (`H-2`): `true` strictly when the viewer has
+  /// an active `user_media_entries` record (status, favourite, or personal
+  /// rating). Independent of [hasViewingHistory] so removing a title from
+  /// Collection preserves its viewing diary.
+  bool get isInCollection => entry != null && entry!.isActiveInCollection;
+
+  /// Alias retained for active Collection membership (`H-2`).
+  bool get isInPersonalLibrary => isInCollection;
+
+  /// Whether the viewer has either active Collection membership or historical
+  /// viewing logs for this work.
+  bool get hasAnyPersonalActivity => isInCollection || hasViewingHistory;
 
   ResolvedWatchLog? get latestWatchLog =>
       watchLogs.isEmpty ? null : watchLogs.first;
 
-  /// Timestamp used for "Recently Updated" sorting in Library.
+  /// Timestamp used for "Recently Updated" sorting in Collection.
   int get lastActivityMs {
     int latest = 0;
     if (entry != null && !entry!.isDeleted) {

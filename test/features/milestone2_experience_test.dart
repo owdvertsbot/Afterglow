@@ -15,15 +15,26 @@ import 'package:material_ui/material_ui.dart';
 import '../helpers/load_test_fonts.dart';
 
 class _FailingLibraryRepository implements LibraryRepository {
+  static const StorageFailure _err = StorageFailure(
+    userMessage: 'Local storage is temporarily unavailable on this device.',
+    debugCause: 'simulated_sqlite_io_err',
+  );
+
   @override
-  Stream<List<TrackedMediaItem>> watchTrackedCatalogue() {
-    return Stream<List<TrackedMediaItem>>.error(
-      const StorageFailure(
-        userMessage: 'Local storage is temporarily unavailable on this device.',
-        debugCause: 'simulated_sqlite_io_err',
-      ),
-    );
-  }
+  Stream<List<TrackedMediaItem>> watchPersonalLibraryItems() =>
+      Stream<List<TrackedMediaItem>>.error(_err);
+
+  @override
+  Stream<List<WatchDiaryItem>> watchViewingDiary() =>
+      Stream<List<WatchDiaryItem>>.error(_err);
+
+  @override
+  Stream<Map<String, PersonalWorkOverlay>> watchTrackedOverlayMap() =>
+      Stream<Map<String, PersonalWorkOverlay>>.error(_err);
+
+  @override
+  Stream<List<TrackedMediaItem>> watchTrackedCatalogue() =>
+      Stream<List<TrackedMediaItem>>.error(_err);
 
   @override
   Stream<TrackedMediaItem?> watchTrackedItem(String workId) =>
@@ -34,6 +45,13 @@ class _FailingLibraryRepository implements LibraryRepository {
   @override
   Future<WatchLog?> deleteViewingLog(String logId) =>
       Future<WatchLog?>.error(const StorageFailure(userMessage: 'Failed'));
+
+  @override
+  Future<DeletedWatchLogUndo?> deleteViewingLogWithReconciliation(
+    String logId,
+  ) => Future<DeletedWatchLogUndo?>.error(
+    const StorageFailure(userMessage: 'Failed'),
+  );
 
   @override
   Future<WatchLog> logViewing({
@@ -62,6 +80,9 @@ class _FailingLibraryRepository implements LibraryRepository {
 
   @override
   Future<void> restoreViewingLog(String logId) async {}
+
+  @override
+  Future<void> restoreDeletedWatchLog(DeletedWatchLogUndo undo) async {}
 
   @override
   Future<void> setPersonalRating(String workId, HalfStarRating? rating) async {}

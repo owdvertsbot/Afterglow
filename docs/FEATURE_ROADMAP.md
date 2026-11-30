@@ -42,12 +42,13 @@ Why **Local-First Tracking (`M2–M5`) precedes Optional Cloud Auth & Sync (`M6`
 ### Milestone 2 — Local-First SQLite Core, Library, Watchlist, Favourites & Half-Star Ratings
 - **Dependencies:** M1.
 - **Scope:**
-  - Implement pure Dart domain models (`MediaWork`, `HalfStarRating`, `FlexibleWatchDate` with `'exact_day'`, `'year_month'`, `'year_only'`, `'unknown_past'`, `UserMediaEntry`, `WatchLog`) and `Drift` SQLite database (`account_user_id IS NULL` for local-only data with partial unique indexes).
-  - Implement **`HalfStarScrubber`** (`0.5–5.0★`), **Personal Library** (grid/list toggle, status & medium filters, sorting), **Watchlist** (runtime/year sorting, swipe-left remove with `5s Undo`), **Favourites**, long-press quick-action sheet, and **`WatchLogSheet`** (multiple watch logs/rewatches, non-fabricated historical dates, and `0.5–5.0★` ratings).
+  - Implement pure Dart domain models (`MediaWork`, `HalfStarRating`, `FlexibleWatchDate` with `'exact_day'`, `'year_month'`, `'year_only'`, `'unknown_past'` and non-future calendar validation, `UserMediaEntry`, `WatchLog`) and `Drift` SQLite database (`schemaVersion = 3`, `account_user_id IS NULL` for local-only data with partial unique indexes).
+  - Implement **`HalfStarScrubber`** (`0.5–5.0★` with live drag preview + serialised coalesced commit), **Personal Library** (independent Collection vs. chronological Viewing Logs, lazy sliver grid/list toggle, `Movies`/`Series`/`Anime` & status filters, sorting), **Watchlist** (runtime/year/title sorting, `Movies`/`Series`/`Anime` filters, swipe-left remove with `5s Undo`), **Favourites**, long-press quick-action sheet, and **`WatchLogSheet`** (multiple watch logs/rewatches, non-fabricated historical dates, auto-status reconciliation on log deletion, and `0.5–5.0★` ratings).
+  - *Pre-M5 TV Series Boundary:* Until Milestone 5 introduces season/episode tracking, logging a viewing on a TV series transitions untracked/watchlisted series to **`Watching`** (never auto-implying full-series completion or displaying fabricated episode progress bars).
 - **Acceptance Criteria:**
-  - Users can manage library statuses, favourites, half-star ratings, and multiple historical watch logs locally across cold app restarts in `< 100ms` with zero network connection.
-  - SQLite `CHECK` constraints reject invalid rating bounds and mismatched partial dates.
-- **Required Tests:** Domain unit tests (half-star math, flexible-date sorting, rewatch derivation), in-memory `Drift` repository integration tests, and `HalfStarScrubber`/Library/Watchlist/`WatchLogSheet` widget & accessibility tests.
+  - Users can manage library statuses, favourites, half-star ratings, and multiple historical watch logs locally across cold app restarts in `< 100ms` with zero network connection, removing items from Collection without erasing Viewing History.
+  - SQLite `CHECK` constraints and domain validation reject invalid rating bounds, future dates, and mismatched partial dates.
+- **Required Tests:** Domain unit tests (half-star math, flexible-date sorting & future-date bounds, rewatch derivation), `Drift` repository & `v1→v2→v3` migration tests, and `HalfStarScrubber`/Library/Watchlist/`WatchLogSheet` widget, accessibility & Golden tests.
 
 ---
 

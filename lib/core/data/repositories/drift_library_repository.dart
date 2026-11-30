@@ -9,20 +9,26 @@ import 'row_mappers.dart';
 /// Local-first Drift SQLite implementation of [LibraryRepository].
 ///
 /// Scopes all Milestone 2 reads and writes strictly to `account_user_id IS NULL`
-/// (device-local mode) and wraps multi-step status + viewing-log mutations in
-/// atomic SQLite transactions.
+/// (device-local mode), separates active Collection membership from historical
+/// `watch_logs` (`H-2`), applies truthful Movie vs. TV Series status rules
+/// (`H-3`), reconciles auto-derived statuses on log deletion (`M-3`), and uses
+/// targeted SQLite streams (`M-8`).
 final class DriftLibraryRepository implements LibraryRepository {
   DriftLibraryRepository(
     this._db, {
     this.activeAccountUserId,
     DateTime Function()? clock,
-  }) : _clock = clock ?? _defaultUtcClock;
+    DateTime Function()? localDateClock,
+  }) : _clock = clock ?? _defaultUtcClock,
+       _localDateClock =
+           localDateClock ?? (() => (clock ?? _defaultUtcClock)().toLocal());
 
   final AfterglowDatabase _db;
 
   /// `null` for device-local data; 36-char account UUID when linked in M6.
   final String? activeAccountUserId;
   final DateTime Function() _clock;
+  final DateTime Function() _localDateClock;
 
   static DateTime _defaultUtcClock() => DateTime.now().toUtc();
 
@@ -36,6 +42,191 @@ final class DriftLibraryRepository implements LibraryRepository {
   Expression<bool> _logScope($WatchLogsTableTable t) {
     final String? uid = activeAccountUserId;
     return uid == null ? t.accountUserId.isNull() : t.accountUserId.equals(uid);
+  }
+
+  @override
+  Stream<Map<String, PersonalWorkOverlay>> watchTrackedOverlayMap() {
+    return _combineTwoStreams<
+      List<UserMediaEntryRow>,
+      List<WatchLogRow>,
+      Map<String, PersonalWorkOverlay>
+    >(
+      (_db.select(_db.userMediaEntriesTable)..where(_entryScope)).watch(),
+      (_db.select(_db.watchLogsTable)..where(
+            ($WatchLogsTableTable t) => _logScope(t) & t.deletedAt.isNull(),
+          ))
+          .watch(),
+      (List<UserMediaEntryRow> entryRows, List<WatchLogRow> logRows) {
+        final Map<String, UserMediaEntry> entriesByWork =
+            <String, UserMediaEntry>{
+              for (final UserMediaEntryRow row in entryRows)
+                row.workId: RowMappers.toUserMediaEntry(row),
+            };
+        final Map<String, List<WatchLog>> rawLogsByWork =
+            <String, List<WatchLog>>{};
+        for (final WatchLogRow row in logRows) {
+          (rawLogsByWork[row.workId] ??= <WatchLog>[]).add(
+            RowMappers.toWatchLog(row),
+          );
+        }
+
+        final Set<String> touchedWorkIds = <String>{
+          ...entriesByWork.keys,
+          ...rawLogsByWork.keys,
+        };
+        final Map<String, PersonalWorkOverlay> overlays =
+            <String, PersonalWorkOverlay>{};
+        for (final String workId in touchedWorkIds) {
+          overlays[workId] = (
+            entry: entriesByWork[workId],
+            watchLogs: WatchHistoryPolicy.resolveForWork(
+              rawLogsByWork[workId] ?? const <WatchLog>[],
+            ),
+          );
+        }
+        return overlays;
+      },
+    );
+  }
+
+  @override
+  Stream<List<TrackedMediaItem>> watchPersonalLibraryItems() {
+    final Stream<List<UserMediaEntryRow>> activeEntriesStream =
+        (_db.select(_db.userMediaEntriesTable)..where(
+              ($UserMediaEntriesTableTable t) =>
+                  _entryScope(t) & t.deletedAt.isNull(),
+            ))
+            .watch();
+    final Stream<List<WatchLogRow>> activeLogsStream =
+        (_db.select(_db.watchLogsTable)..where(
+              ($WatchLogsTableTable t) => _logScope(t) & t.deletedAt.isNull(),
+            ))
+            .watch();
+
+    return _combineTwoStreamsAsync<
+      List<UserMediaEntryRow>,
+      List<WatchLogRow>,
+      List<TrackedMediaItem>
+    >(activeEntriesStream, activeLogsStream, (
+      List<UserMediaEntryRow> entryRows,
+      List<WatchLogRow> logRows,
+    ) async {
+      final Map<String, UserMediaEntry> activeCollectionEntries =
+          <String, UserMediaEntry>{};
+      for (final UserMediaEntryRow row in entryRows) {
+        final UserMediaEntry mapped = RowMappers.toUserMediaEntry(row);
+        if (mapped.isActiveInCollection) {
+          activeCollectionEntries[mapped.workId] = mapped;
+        }
+      }
+      if (activeCollectionEntries.isEmpty) {
+        return const <TrackedMediaItem>[];
+      }
+
+      final List<String> workIds = activeCollectionEntries.keys.toList(
+        growable: false,
+      );
+      final List<MediaWorkRow> workRows = await (_db.select(
+        _db.mediaWorksTable,
+      )..where(($MediaWorksTableTable t) => t.id.isIn(workIds))).get();
+
+      final Map<String, List<WatchLog>> logsByWork = <String, List<WatchLog>>{};
+      for (final WatchLogRow row in logRows) {
+        if (activeCollectionEntries.containsKey(row.workId)) {
+          (logsByWork[row.workId] ??= <WatchLog>[]).add(
+            RowMappers.toWatchLog(row),
+          );
+        }
+      }
+
+      final List<TrackedMediaItem> items = <TrackedMediaItem>[];
+      for (final MediaWorkRow workRow in workRows) {
+        final UserMediaEntry? entry = activeCollectionEntries[workRow.id];
+        if (entry == null) continue;
+        items.add(
+          TrackedMediaItem(
+            work: RowMappers.toMediaWork(workRow),
+            entry: entry,
+            watchLogs: WatchHistoryPolicy.resolveForWork(
+              logsByWork[workRow.id] ?? const <WatchLog>[],
+            ),
+          ),
+        );
+      }
+      items.sort(
+        (TrackedMediaItem a, TrackedMediaItem b) =>
+            b.lastActivityMs.compareTo(a.lastActivityMs),
+      );
+      return items;
+    });
+  }
+
+  @override
+  Stream<List<WatchDiaryItem>> watchViewingDiary() {
+    final Stream<List<WatchLogRow>> activeLogsStream =
+        (_db.select(_db.watchLogsTable)..where(
+              ($WatchLogsTableTable t) => _logScope(t) & t.deletedAt.isNull(),
+            ))
+            .watch();
+    final Stream<List<UserMediaEntryRow>> entriesStream = (_db.select(
+      _db.userMediaEntriesTable,
+    )..where(_entryScope)).watch();
+
+    return _combineTwoStreamsAsync<
+      List<WatchLogRow>,
+      List<UserMediaEntryRow>,
+      List<WatchDiaryItem>
+    >(activeLogsStream, entriesStream, (
+      List<WatchLogRow> logRows,
+      List<UserMediaEntryRow> entryRows,
+    ) async {
+      if (logRows.isEmpty) {
+        return const <WatchDiaryItem>[];
+      }
+
+      final Map<String, List<WatchLog>> logsByWork = <String, List<WatchLog>>{};
+      for (final WatchLogRow row in logRows) {
+        (logsByWork[row.workId] ??= <WatchLog>[]).add(
+          RowMappers.toWatchLog(row),
+        );
+      }
+
+      final List<String> workIds = logsByWork.keys.toList(growable: false);
+      final List<MediaWorkRow> workRows = await (_db.select(
+        _db.mediaWorksTable,
+      )..where(($MediaWorksTableTable t) => t.id.isIn(workIds))).get();
+      final Map<String, MediaWork> worksById = <String, MediaWork>{
+        for (final MediaWorkRow row in workRows)
+          row.id: RowMappers.toMediaWork(row),
+      };
+      final Map<String, UserMediaEntry> entriesByWork =
+          <String, UserMediaEntry>{
+            for (final UserMediaEntryRow row in entryRows)
+              row.workId: RowMappers.toUserMediaEntry(row),
+          };
+
+      final List<WatchDiaryItem> diary = <WatchDiaryItem>[];
+      for (final MapEntry<String, List<WatchLog>> group in logsByWork.entries) {
+        final MediaWork? work = worksById[group.key];
+        if (work == null) continue;
+        final List<ResolvedWatchLog> resolved =
+            WatchHistoryPolicy.resolveForWork(group.value);
+        for (final ResolvedWatchLog log in resolved) {
+          diary.add(
+            WatchDiaryItem(
+              work: work,
+              resolvedLog: log,
+              entry: entriesByWork[work.id],
+            ),
+          );
+        }
+      }
+      diary.sort(
+        (WatchDiaryItem a, WatchDiaryItem b) =>
+            WatchHistoryPolicy.compareNewestFirst(a.resolvedLog, b.resolvedLog),
+      );
+      return diary;
+    });
   }
 
   @override
@@ -87,13 +278,45 @@ final class DriftLibraryRepository implements LibraryRepository {
 
   @override
   Stream<TrackedMediaItem?> watchTrackedItem(String workId) {
-    return watchTrackedCatalogue().map((List<TrackedMediaItem> items) {
-      for (final TrackedMediaItem item in items) {
-        if (item.work.id == workId) {
-          return item;
-        }
+    final Stream<MediaWorkRow?> workStream =
+        (_db.select(_db.mediaWorksTable)
+              ..where(($MediaWorksTableTable t) => t.id.equals(workId)))
+            .watchSingleOrNull();
+
+    final Stream<UserMediaEntryRow?> entryStream =
+        (_db.select(_db.userMediaEntriesTable)..where(
+              ($UserMediaEntriesTableTable t) =>
+                  t.workId.equals(workId) & _entryScope(t),
+            ))
+            .watchSingleOrNull();
+
+    final Stream<List<WatchLogRow>> logsStream =
+        (_db.select(_db.watchLogsTable)..where(
+              ($WatchLogsTableTable t) =>
+                  t.workId.equals(workId) & _logScope(t),
+            ))
+            .watch();
+
+    return _combineThreeStreams<
+      MediaWorkRow?,
+      UserMediaEntryRow?,
+      List<WatchLogRow>,
+      TrackedMediaItem?
+    >(workStream, entryStream, logsStream, (
+      MediaWorkRow? workRow,
+      UserMediaEntryRow? entryRow,
+      List<WatchLogRow> logRows,
+    ) {
+      if (workRow == null) {
+        return null;
       }
-      return null;
+      final List<ResolvedWatchLog> resolvedLogs =
+          WatchHistoryPolicy.resolveForWork(logRows.map(RowMappers.toWatchLog));
+      return TrackedMediaItem(
+        work: RowMappers.toMediaWork(workRow),
+        entry: entryRow == null ? null : RowMappers.toUserMediaEntry(entryRow),
+        watchLogs: resolvedLogs,
+      );
     });
   }
 
@@ -126,6 +349,8 @@ final class DriftLibraryRepository implements LibraryRepository {
                   accountUserId: Value<String?>(activeAccountUserId),
                   workId: workId,
                   status: Value<String?>(TrackingStatus.watchlist.storageKey),
+                  isStatusAutoFromLog: const Value<bool>(false),
+                  statusPriorToAutoLog: const Value<String?>(null),
                   isFavourite: const Value<bool>(false),
                   addedAt: now,
                   statusClientEditedAt: now,
@@ -141,6 +366,8 @@ final class DriftLibraryRepository implements LibraryRepository {
               .write(
                 UserMediaEntriesTableCompanion(
                   status: Value<String?>(TrackingStatus.watchlist.storageKey),
+                  isStatusAutoFromLog: const Value<bool>(false),
+                  statusPriorToAutoLog: const Value<String?>(null),
                   deletedAt: const Value<int?>(null),
                   addedAt: existing.deletedAt != null
                       ? Value<int>(now)
@@ -180,9 +407,22 @@ final class DriftLibraryRepository implements LibraryRepository {
     int now,
   ) async {
     final int activeLogsCount = await _countActiveLogsForWork(existing.workId);
-    final String? fallbackStatus = activeLogsCount > 0
-        ? TrackingStatus.completed.storageKey
-        : null;
+    String? fallbackStatus;
+    bool nextIsAuto = false;
+    if (activeLogsCount > 0) {
+      final MediaWorkRow? workRow =
+          await (_db.select(_db.mediaWorksTable)..where(
+                ($MediaWorksTableTable t) => t.id.equals(existing.workId),
+              ))
+              .getSingleOrNull();
+      final bool isTv = workRow?.mediaType == MediaType.tv.storageKey;
+      // Never imply an entire TV series is completed from a title-level log (H-3).
+      fallbackStatus = isTv
+          ? TrackingStatus.watching.storageKey
+          : TrackingStatus.completed.storageKey;
+      nextIsAuto = true;
+    }
+
     final bool keepActiveRow =
         fallbackStatus != null ||
         existing.isFavourite ||
@@ -194,9 +434,11 @@ final class DriftLibraryRepository implements LibraryRepository {
         .write(
           UserMediaEntriesTableCompanion(
             status: Value<String?>(fallbackStatus),
+            isStatusAutoFromLog: Value<bool>(nextIsAuto),
+            statusPriorToAutoLog: const Value<String?>(null),
             completedAt: fallbackStatus == TrackingStatus.completed.storageKey
                 ? Value<int?>(existing.completedAt ?? now)
-                : const Value<int?>.absent(),
+                : const Value<int?>(null),
             deletedAt: Value<int?>(keepActiveRow ? null : now),
             statusClientEditedAt: Value<int>(now),
           ),
@@ -223,6 +465,9 @@ final class DriftLibraryRepository implements LibraryRepository {
               .write(
                 UserMediaEntriesTableCompanion(
                   status: const Value<String?>(null),
+                  isStatusAutoFromLog: const Value<bool>(false),
+                  statusPriorToAutoLog: const Value<String?>(null),
+                  completedAt: const Value<int?>(null),
                   deletedAt: Value<int?>(keepRow ? null : now),
                   statusClientEditedAt: Value<int>(now),
                 ),
@@ -232,7 +477,7 @@ final class DriftLibraryRepository implements LibraryRepository {
 
         final int? completedAt = status == TrackingStatus.completed
             ? (existing?.completedAt ?? now)
-            : existing?.completedAt;
+            : null;
 
         if (existing == null) {
           await _db
@@ -242,6 +487,8 @@ final class DriftLibraryRepository implements LibraryRepository {
                   accountUserId: Value<String?>(activeAccountUserId),
                   workId: workId,
                   status: Value<String?>(status.storageKey),
+                  isStatusAutoFromLog: const Value<bool>(false),
+                  statusPriorToAutoLog: const Value<String?>(null),
                   completedAt: Value<int?>(completedAt),
                   addedAt: now,
                   statusClientEditedAt: now,
@@ -257,6 +504,8 @@ final class DriftLibraryRepository implements LibraryRepository {
               .write(
                 UserMediaEntriesTableCompanion(
                   status: Value<String?>(status.storageKey),
+                  isStatusAutoFromLog: const Value<bool>(false),
+                  statusPriorToAutoLog: const Value<String?>(null),
                   completedAt: Value<int?>(completedAt),
                   deletedAt: const Value<int?>(null),
                   addedAt: existing.deletedAt != null
@@ -294,13 +543,12 @@ final class DriftLibraryRepository implements LibraryRepository {
           return true;
         }
 
-        final bool nextFavourite = existing.deletedAt != null
-            ? true
-            : !existing.isFavourite;
+        final bool wasDeleted = existing.deletedAt != null;
+        final bool nextFavourite = wasDeleted ? true : !existing.isFavourite;
+        final String? preservedStatus = wasDeleted ? null : existing.status;
+        final int? preservedRating = wasDeleted ? null : existing.ratingSteps;
         final bool keepRow =
-            nextFavourite ||
-            existing.status != null ||
-            existing.ratingSteps != null;
+            nextFavourite || preservedStatus != null || preservedRating != null;
 
         await (_db.update(_db.userMediaEntriesTable)..where(
               ($UserMediaEntriesTableTable t) =>
@@ -308,7 +556,18 @@ final class DriftLibraryRepository implements LibraryRepository {
             ))
             .write(
               UserMediaEntriesTableCompanion(
+                status: Value<String?>(preservedStatus),
+                isStatusAutoFromLog: wasDeleted
+                    ? const Value<bool>(false)
+                    : const Value<bool>.absent(),
+                statusPriorToAutoLog: wasDeleted
+                    ? const Value<String?>(null)
+                    : const Value<String?>.absent(),
                 isFavourite: Value<bool>(nextFavourite),
+                ratingSteps: Value<int?>(preservedRating),
+                addedAt: wasDeleted
+                    ? Value<int>(now)
+                    : const Value<int>.absent(),
                 deletedAt: Value<int?>(keepRow ? null : now),
                 favouriteClientEditedAt: Value<int>(now),
               ),
@@ -345,12 +604,9 @@ final class DriftLibraryRepository implements LibraryRepository {
           return;
         }
 
-        final String? effectiveStatus = existing.deletedAt != null
-            ? null
-            : existing.status;
-        final bool effectiveFav = existing.deletedAt != null
-            ? false
-            : existing.isFavourite;
+        final bool wasDeleted = existing.deletedAt != null;
+        final String? effectiveStatus = wasDeleted ? null : existing.status;
+        final bool effectiveFav = wasDeleted ? false : existing.isFavourite;
         final bool keepRow =
             rating != null || effectiveStatus != null || effectiveFav;
 
@@ -361,8 +617,17 @@ final class DriftLibraryRepository implements LibraryRepository {
             .write(
               UserMediaEntriesTableCompanion(
                 status: Value<String?>(effectiveStatus),
+                isStatusAutoFromLog: wasDeleted
+                    ? const Value<bool>(false)
+                    : const Value<bool>.absent(),
+                statusPriorToAutoLog: wasDeleted
+                    ? const Value<String?>(null)
+                    : const Value<String?>.absent(),
                 isFavourite: Value<bool>(effectiveFav),
                 ratingSteps: Value<int?>(rating?.steps),
+                addedAt: wasDeleted
+                    ? Value<int>(now)
+                    : const Value<int>.absent(),
                 deletedAt: Value<int?>(keepRow ? null : now),
                 ratingClientEditedAt: Value<int>(now),
               ),
@@ -374,7 +639,7 @@ final class DriftLibraryRepository implements LibraryRepository {
   @override
   Future<EntryUndoSnapshot> removeFromLibrary(String workId) async {
     return _guardStorage<EntryUndoSnapshot>(
-      'Could not remove this title from your Library.',
+      'Could not remove this title from your Collection.',
       () async {
         return _db.transaction(() async {
           final UserMediaEntryRow? existing = await _findEntryRow(workId);
@@ -390,6 +655,9 @@ final class DriftLibraryRepository implements LibraryRepository {
               .write(
                 UserMediaEntriesTableCompanion(
                   status: const Value<String?>(null),
+                  isStatusAutoFromLog: const Value<bool>(false),
+                  statusPriorToAutoLog: const Value<String?>(null),
+                  completedAt: const Value<int?>(null),
                   isFavourite: const Value<bool>(false),
                   ratingSteps: const Value<int?>(null),
                   deletedAt: Value<int?>(now),
@@ -408,70 +676,89 @@ final class DriftLibraryRepository implements LibraryRepository {
   Future<void> restoreEntrySnapshot(EntryUndoSnapshot snapshot) async {
     return _guardStorage<void>('Could not undo that change.', () async {
       await _db.transaction(() async {
-        final UserMediaEntryRow? existing = await _findEntryRow(
-          snapshot.workId,
-        );
-        final int now = _nowMs();
-
-        if (!snapshot.hadActiveRow) {
-          if (existing != null) {
-            await (_db.update(_db.userMediaEntriesTable)..where(
-                  ($UserMediaEntriesTableTable t) =>
-                      t.localId.equals(existing.localId),
-                ))
-                .write(
-                  UserMediaEntriesTableCompanion(
-                    status: const Value<String?>(null),
-                    isFavourite: const Value<bool>(false),
-                    ratingSteps: const Value<int?>(null),
-                    deletedAt: Value<int?>(now),
-                    statusClientEditedAt: Value<int>(now),
-                  ),
-                );
-          }
-          return;
-        }
-
-        if (existing == null) {
-          await _db
-              .into(_db.userMediaEntriesTable)
-              .insert(
-                UserMediaEntriesTableCompanion.insert(
-                  accountUserId: Value<String?>(activeAccountUserId),
-                  workId: snapshot.workId,
-                  status: Value<String?>(snapshot.previousStatus?.storageKey),
-                  isFavourite: Value<bool>(snapshot.previousIsFavourite),
-                  ratingSteps: Value<int?>(snapshot.previousRating?.steps),
-                  addedAt: snapshot.previousAddedAtMs ?? now,
-                  completedAt: Value<int?>(snapshot.previousCompletedAtMs),
-                  statusClientEditedAt: now,
-                  favouriteClientEditedAt: now,
-                  ratingClientEditedAt: now,
-                ),
-              );
-        } else {
-          await (_db.update(_db.userMediaEntriesTable)..where(
-                ($UserMediaEntriesTableTable t) =>
-                    t.localId.equals(existing.localId),
-              ))
-              .write(
-                UserMediaEntriesTableCompanion(
-                  status: Value<String?>(snapshot.previousStatus?.storageKey),
-                  isFavourite: Value<bool>(snapshot.previousIsFavourite),
-                  ratingSteps: Value<int?>(snapshot.previousRating?.steps),
-                  addedAt: Value<int>(
-                    snapshot.previousAddedAtMs ?? existing.addedAt,
-                  ),
-                  completedAt: Value<int?>(snapshot.previousCompletedAtMs),
-                  deletedAt: const Value<int?>(null),
-                  statusClientEditedAt: Value<int>(now),
-                  favouriteClientEditedAt: Value<int>(now),
-                  ratingClientEditedAt: Value<int>(now),
-                ),
-              );
-        }
+        await _restoreEntrySnapshotInTxn(snapshot, _nowMs());
       });
     });
+  }
+
+  Future<void> _restoreEntrySnapshotInTxn(
+    EntryUndoSnapshot snapshot,
+    int now,
+  ) async {
+    final UserMediaEntryRow? existing = await _findEntryRow(snapshot.workId);
+
+    if (!snapshot.hadActiveRow) {
+      if (existing != null) {
+        await (_db.update(_db.userMediaEntriesTable)..where(
+              ($UserMediaEntriesTableTable t) =>
+                  t.localId.equals(existing.localId),
+            ))
+            .write(
+              UserMediaEntriesTableCompanion(
+                status: const Value<String?>(null),
+                isStatusAutoFromLog: const Value<bool>(false),
+                statusPriorToAutoLog: const Value<String?>(null),
+                completedAt: const Value<int?>(null),
+                isFavourite: const Value<bool>(false),
+                ratingSteps: const Value<int?>(null),
+                deletedAt: Value<int?>(now),
+                statusClientEditedAt: Value<int>(now),
+              ),
+            );
+      }
+      return;
+    }
+
+    if (existing == null) {
+      await _db
+          .into(_db.userMediaEntriesTable)
+          .insert(
+            UserMediaEntriesTableCompanion.insert(
+              accountUserId: Value<String?>(activeAccountUserId),
+              workId: snapshot.workId,
+              status: Value<String?>(snapshot.previousStatus?.storageKey),
+              isStatusAutoFromLog: Value<bool>(
+                snapshot.previousIsStatusAutoFromLog,
+              ),
+              statusPriorToAutoLog: Value<String?>(
+                snapshot.previousStatusPriorToAutoLog?.storageKey,
+              ),
+              isFavourite: Value<bool>(snapshot.previousIsFavourite),
+              ratingSteps: Value<int?>(snapshot.previousRating?.steps),
+              addedAt: snapshot.previousAddedAtMs ?? now,
+              completedAt: Value<int?>(snapshot.previousCompletedAtMs),
+              statusClientEditedAt: now,
+              favouriteClientEditedAt: now,
+              ratingClientEditedAt: now,
+            ),
+          );
+    } else {
+      await (_db.update(_db.userMediaEntriesTable)..where(
+            ($UserMediaEntriesTableTable t) =>
+                t.localId.equals(existing.localId),
+          ))
+          .write(
+            UserMediaEntriesTableCompanion(
+              status: Value<String?>(snapshot.previousStatus?.storageKey),
+              isStatusAutoFromLog: Value<bool>(
+                snapshot.previousIsStatusAutoFromLog,
+              ),
+              statusPriorToAutoLog: Value<String?>(
+                snapshot.previousStatusPriorToAutoLog?.storageKey,
+              ),
+              isFavourite: Value<bool>(snapshot.previousIsFavourite),
+              ratingSteps: Value<int?>(snapshot.previousRating?.steps),
+              addedAt: Value<int>(
+                snapshot.previousAddedAtMs ?? existing.addedAt,
+              ),
+              completedAt: Value<int?>(snapshot.previousCompletedAtMs),
+              deletedAt: const Value<int?>(null),
+              statusClientEditedAt: Value<int>(now),
+              favouriteClientEditedAt: Value<int>(now),
+              ratingClientEditedAt: Value<int>(now),
+            ),
+          );
+    }
   }
 
   @override
@@ -483,89 +770,138 @@ final class DriftLibraryRepository implements LibraryRepository {
     bool? isRewatchOverride,
     bool markCompletedIfQueued = true,
   }) async {
-    return _guardStorage<WatchLog>(
-      'Could not save your viewing log.',
-      () async {
-        return _db.transaction(() async {
-          final DateTime currentUtc = _clock();
-          final int now = currentUtc.millisecondsSinceEpoch;
-          final String logId = UuidV7.generate(now: currentUtc);
+    return _guardStorage<
+      WatchLog
+    >('Could not save your viewing log.', () async {
+      return _db.transaction(() async {
+        final MediaWorkRow? workRow =
+            await (_db.select(_db.mediaWorksTable)
+                  ..where(($MediaWorksTableTable t) => t.id.equals(workId)))
+                .getSingleOrNull();
+        if (workRow == null) {
+          throw const DomainValidationException(
+            'Title could not be found in local catalogue.',
+          );
+        }
+        final MediaType mediaType = MediaType.fromStorageKey(workRow.mediaType);
 
-          await _db
-              .into(_db.watchLogsTable)
-              .insert(
-                WatchLogsTableCompanion.insert(
-                  id: logId,
-                  accountUserId: Value<String?>(activeAccountUserId),
-                  workId: workId,
-                  datePrecision: watchDate.precision.storageKey,
-                  watchedYear: Value<int?>(watchDate.year),
-                  watchedMonth: Value<int?>(watchDate.month),
-                  watchedDay: Value<int?>(watchDate.day),
-                  isRewatchOverride: Value<bool?>(isRewatchOverride),
-                  ratingStepsAtLog: Value<int?>(rating?.steps),
-                  createdAt: now,
-                  clientEditedAt: now,
-                ),
-              );
+        watchDate.ensureNotInFuture(_localDateClock());
+        final DateTime currentUtc = _clock();
+        final int now = currentUtc.millisecondsSinceEpoch;
+        final String logId = UuidV7.generate(now: currentUtc);
 
-          final UserMediaEntryRow? existing = await _findEntryRow(workId);
-          final bool shouldSetCompleted =
-              existing == null ||
-              existing.deletedAt != null ||
-              existing.status == null ||
-              (markCompletedIfQueued &&
-                  existing.status == TrackingStatus.watchlist.storageKey);
+        await _db
+            .into(_db.watchLogsTable)
+            .insert(
+              WatchLogsTableCompanion.insert(
+                id: logId,
+                accountUserId: Value<String?>(activeAccountUserId),
+                workId: workId,
+                datePrecision: watchDate.precision.storageKey,
+                watchedYear: Value<int?>(watchDate.year),
+                watchedMonth: Value<int?>(watchDate.month),
+                watchedDay: Value<int?>(watchDate.day),
+                isRewatchOverride: Value<bool?>(isRewatchOverride),
+                ratingStepsAtLog: Value<int?>(rating?.steps),
+                createdAt: now,
+                clientEditedAt: now,
+              ),
+            );
 
-          final String? nextStatus = shouldSetCompleted
-              ? TrackingStatus.completed.storageKey
-              : existing.status;
+        final UserMediaEntryRow? existing = await _findEntryRow(workId);
+        final bool wasDeleted = existing != null && existing.deletedAt != null;
+        final TrackingStatus? currentStatus = (existing != null && !wasDeleted)
+            ? TrackingStatus.tryFromStorageKey(existing.status)
+            : null;
 
-          if (existing == null) {
+        // Truthful Movie vs. TV Series status transitions (H-3 & M-3):
+        // - Movies auto-transition untracked/watchlisted items to Completed.
+        // - TV Series NEVER auto-transition to Completed before M5 episode
+        //   tracking; untracked/watchlisted TV series transition to Watching
+        //   while preserving explicit Watching, Paused, Dropped, or Completed!
+        final TrackingStatus targetAutoStatus = mediaType == MediaType.tv
+            ? TrackingStatus.watching
+            : TrackingStatus.completed;
+
+        TrackingStatus? nextStatus = currentStatus;
+        bool nextIsAuto = (existing != null && !wasDeleted)
+            ? existing.isStatusAutoFromLog
+            : false;
+        TrackingStatus? nextPrior = (existing != null && !wasDeleted)
+            ? TrackingStatus.tryFromStorageKey(existing.statusPriorToAutoLog)
+            : null;
+        bool statusChanged = false;
+
+        if (currentStatus == null) {
+          if (markCompletedIfQueued) {
+            nextStatus = targetAutoStatus;
+            nextIsAuto = true;
+            nextPrior = null;
+            statusChanged = true;
+          }
+        } else if (currentStatus == TrackingStatus.watchlist) {
+          if (markCompletedIfQueued) {
+            nextStatus = targetAutoStatus;
+            nextIsAuto = true;
+            nextPrior = TrackingStatus.watchlist;
+            statusChanged = true;
+          }
+        }
+
+        if (existing == null) {
+          final int? effectiveRating = updateOverallRating
+              ? rating?.steps
+              : null;
+          if (nextStatus != null || effectiveRating != null) {
             await _db
                 .into(_db.userMediaEntriesTable)
                 .insert(
                   UserMediaEntriesTableCompanion.insert(
                     accountUserId: Value<String?>(activeAccountUserId),
                     workId: workId,
-                    status: Value<String?>(nextStatus),
-                    ratingSteps: Value<int?>(
-                      updateOverallRating ? rating?.steps : null,
-                    ),
+                    status: Value<String?>(nextStatus?.storageKey),
+                    isStatusAutoFromLog: Value<bool>(nextIsAuto),
+                    statusPriorToAutoLog: Value<String?>(nextPrior?.storageKey),
+                    ratingSteps: Value<int?>(effectiveRating),
                     addedAt: now,
                     completedAt: Value<int?>(
-                      nextStatus == TrackingStatus.completed.storageKey
-                          ? now
-                          : null,
+                      nextStatus == TrackingStatus.completed ? now : null,
                     ),
                     statusClientEditedAt: now,
                     favouriteClientEditedAt: now,
                     ratingClientEditedAt: now,
                   ),
                 );
-          } else {
-            final bool wasDeleted = existing.deletedAt != null;
-            final int? nextRatingSteps = (updateOverallRating && rating != null)
-                ? rating.steps
-                : (wasDeleted ? null : existing.ratingSteps);
+          }
+        } else {
+          final int? nextRatingSteps = (updateOverallRating && rating != null)
+              ? rating.steps
+              : (wasDeleted ? null : existing.ratingSteps);
+          final bool nextFav = wasDeleted ? false : existing.isFavourite;
+          final bool keepActive =
+              nextStatus != null || nextFav || nextRatingSteps != null;
+          if (keepActive) {
             await (_db.update(_db.userMediaEntriesTable)..where(
                   ($UserMediaEntriesTableTable t) =>
                       t.localId.equals(existing.localId),
                 ))
                 .write(
                   UserMediaEntriesTableCompanion(
-                    status: Value<String?>(nextStatus),
-                    isFavourite: Value<bool>(
-                      wasDeleted ? false : existing.isFavourite,
-                    ),
+                    status: Value<String?>(nextStatus?.storageKey),
+                    isStatusAutoFromLog: Value<bool>(nextIsAuto),
+                    statusPriorToAutoLog: Value<String?>(nextPrior?.storageKey),
+                    isFavourite: Value<bool>(nextFav),
                     ratingSteps: Value<int?>(nextRatingSteps),
+                    addedAt: wasDeleted
+                        ? Value<int>(now)
+                        : const Value<int>.absent(),
                     completedAt: Value<int?>(
-                      nextStatus == TrackingStatus.completed.storageKey
-                          ? (existing.completedAt ?? now)
-                          : existing.completedAt,
+                      nextStatus == TrackingStatus.completed
+                          ? (wasDeleted ? now : (existing.completedAt ?? now))
+                          : (wasDeleted ? null : existing.completedAt),
                     ),
                     deletedAt: const Value<int?>(null),
-                    statusClientEditedAt: shouldSetCompleted
+                    statusClientEditedAt: statusChanged || wasDeleted
                         ? Value<int>(now)
                         : const Value<int>.absent(),
                     ratingClientEditedAt:
@@ -575,14 +911,14 @@ final class DriftLibraryRepository implements LibraryRepository {
                   ),
                 );
           }
+        }
 
-          final WatchLogRow inserted = await (_db.select(
-            _db.watchLogsTable,
-          )..where(($WatchLogsTableTable t) => t.id.equals(logId))).getSingle();
-          return RowMappers.toWatchLog(inserted);
-        });
-      },
-    );
+        final WatchLogRow inserted = await (_db.select(
+          _db.watchLogsTable,
+        )..where(($WatchLogsTableTable t) => t.id.equals(logId))).getSingle();
+        return RowMappers.toWatchLog(inserted);
+      });
+    });
   }
 
   @override
@@ -609,6 +945,7 @@ final class DriftLibraryRepository implements LibraryRepository {
             );
           }
 
+          watchDate.ensureNotInFuture(_localDateClock());
           final int now = _nowMs();
           await (_db.update(
             _db.watchLogsTable,
@@ -638,8 +975,10 @@ final class DriftLibraryRepository implements LibraryRepository {
   }
 
   @override
-  Future<WatchLog?> deleteViewingLog(String logId) async {
-    return _guardStorage<WatchLog?>(
+  Future<DeletedWatchLogUndo?> deleteViewingLogWithReconciliation(
+    String logId,
+  ) async {
+    return _guardStorage<DeletedWatchLogUndo?>(
       'Could not remove this viewing log.',
       () async {
         return _db.transaction(() async {
@@ -652,6 +991,7 @@ final class DriftLibraryRepository implements LibraryRepository {
           if (existing == null || existing.deletedAt != null) {
             return null;
           }
+
           final int now = _nowMs();
           await (_db.update(
             _db.watchLogsTable,
@@ -661,10 +1001,58 @@ final class DriftLibraryRepository implements LibraryRepository {
               clientEditedAt: Value<int>(now),
             ),
           );
-          return RowMappers.toWatchLog(existing);
+
+          EntryUndoSnapshot? reconciledEntrySnapshot;
+          final int remainingLogs = await _countActiveLogsForWork(
+            existing.workId,
+          );
+          if (remainingLogs == 0) {
+            final UserMediaEntryRow? entryRow = await _findEntryRow(
+              existing.workId,
+            );
+            if (entryRow != null &&
+                entryRow.deletedAt == null &&
+                entryRow.isStatusAutoFromLog) {
+              reconciledEntrySnapshot = _captureSnapshot(
+                existing.workId,
+                entryRow,
+              );
+              final String? revertedStatus = entryRow.statusPriorToAutoLog;
+              final bool keepRow =
+                  revertedStatus != null ||
+                  entryRow.isFavourite ||
+                  entryRow.ratingSteps != null;
+              await (_db.update(_db.userMediaEntriesTable)..where(
+                    ($UserMediaEntriesTableTable t) =>
+                        t.localId.equals(entryRow.localId),
+                  ))
+                  .write(
+                    UserMediaEntriesTableCompanion(
+                      status: Value<String?>(revertedStatus),
+                      isStatusAutoFromLog: const Value<bool>(false),
+                      statusPriorToAutoLog: const Value<String?>(null),
+                      completedAt: const Value<int?>(null),
+                      deletedAt: Value<int?>(keepRow ? null : now),
+                      statusClientEditedAt: Value<int>(now),
+                    ),
+                  );
+            }
+          }
+
+          return DeletedWatchLogUndo(
+            deletedLog: RowMappers.toWatchLog(existing),
+            reconciledEntrySnapshot: reconciledEntrySnapshot,
+          );
         });
       },
     );
+  }
+
+  @override
+  Future<WatchLog?> deleteViewingLog(String logId) async {
+    final DeletedWatchLogUndo? result =
+        await deleteViewingLogWithReconciliation(logId);
+    return result?.deletedLog;
   }
 
   @override
@@ -680,6 +1068,28 @@ final class DriftLibraryRepository implements LibraryRepository {
               clientEditedAt: Value<int>(now),
             ),
           );
+    });
+  }
+
+  @override
+  Future<void> restoreDeletedWatchLog(DeletedWatchLogUndo undo) async {
+    return _guardStorage<void>('Could not restore this viewing log.', () async {
+      await _db.transaction(() async {
+        final int now = _nowMs();
+        await (_db.update(_db.watchLogsTable)..where(
+              ($WatchLogsTableTable t) =>
+                  t.id.equals(undo.deletedLog.id) & _logScope(t),
+            ))
+            .write(
+              WatchLogsTableCompanion(
+                deletedAt: const Value<int?>(null),
+                clientEditedAt: Value<int>(now),
+              ),
+            );
+        if (undo.reconciledEntrySnapshot != null) {
+          await _restoreEntrySnapshotInTxn(undo.reconciledEntrySnapshot!, now);
+        }
+      });
     });
   }
 
@@ -713,6 +1123,10 @@ final class DriftLibraryRepository implements LibraryRepository {
       workId: workId,
       hadActiveRow: true,
       previousStatus: TrackingStatus.tryFromStorageKey(row.status),
+      previousIsStatusAutoFromLog: row.isStatusAutoFromLog,
+      previousStatusPriorToAutoLog: TrackingStatus.tryFromStorageKey(
+        row.statusPriorToAutoLog,
+      ),
       previousIsFavourite: row.isFavourite,
       previousRating: HalfStarRating.tryFromSteps(row.ratingSteps),
       previousAddedAtMs: row.addedAt,
@@ -734,6 +1148,138 @@ final class DriftLibraryRepository implements LibraryRepository {
       throw StorageFailure(userMessage: fallbackUserMessage, debugCause: error);
     }
   }
+}
+
+Stream<R> _combineTwoStreams<A, B, R>(
+  Stream<A> streamA,
+  Stream<B> streamB,
+  R Function(A a, B b) combiner,
+) {
+  return Stream<R>.multi((MultiStreamController<R> controller) {
+    A? latestA;
+    B? latestB;
+    bool hasA = false;
+    bool hasB = false;
+
+    void emitIfReady() {
+      if (hasA && hasB && !controller.isClosed) {
+        try {
+          controller.add(combiner(latestA as A, latestB as B));
+        } catch (error, stackTrace) {
+          controller.addError(
+            StorageFailure(
+              userMessage: 'Unable to load your personal cinema library.',
+              debugCause: error,
+            ),
+            stackTrace,
+          );
+        }
+      }
+    }
+
+    void handleStreamError(Object error, StackTrace stackTrace) {
+      if (!controller.isClosed) {
+        controller.addError(
+          error is StorageFailure
+              ? error
+              : StorageFailure(
+                  userMessage: 'Unable to read local library storage.',
+                  debugCause: error,
+                ),
+          stackTrace,
+        );
+      }
+    }
+
+    final StreamSubscription<A> subA = streamA.listen((A value) {
+      latestA = value;
+      hasA = true;
+      emitIfReady();
+    }, onError: handleStreamError);
+    final StreamSubscription<B> subB = streamB.listen((B value) {
+      latestB = value;
+      hasB = true;
+      emitIfReady();
+    }, onError: handleStreamError);
+
+    controller.onCancel = () async {
+      await subA.cancel();
+      await subB.cancel();
+    };
+  });
+}
+
+Stream<R> _combineTwoStreamsAsync<A, B, R>(
+  Stream<A> streamA,
+  Stream<B> streamB,
+  Future<R> Function(A a, B b) combiner,
+) {
+  return Stream<R>.multi((MultiStreamController<R> controller) {
+    A? latestA;
+    B? latestB;
+    bool hasA = false;
+    bool hasB = false;
+    int generation = 0;
+
+    void emitIfReady() {
+      if (hasA && hasB && !controller.isClosed) {
+        final int currentGen = ++generation;
+        final A snapA = latestA as A;
+        final B snapB = latestB as B;
+        combiner(snapA, snapB).then(
+          (R result) {
+            if (!controller.isClosed && currentGen == generation) {
+              controller.add(result);
+            }
+          },
+          onError: (Object error, StackTrace stackTrace) {
+            if (!controller.isClosed && currentGen == generation) {
+              controller.addError(
+                error is StorageFailure
+                    ? error
+                    : StorageFailure(
+                        userMessage:
+                            'Unable to load your personal cinema library.',
+                        debugCause: error,
+                      ),
+                stackTrace,
+              );
+            }
+          },
+        );
+      }
+    }
+
+    void handleStreamError(Object error, StackTrace stackTrace) {
+      if (!controller.isClosed) {
+        controller.addError(
+          error is StorageFailure
+              ? error
+              : StorageFailure(
+                  userMessage: 'Unable to read local library storage.',
+                  debugCause: error,
+                ),
+          stackTrace,
+        );
+      }
+    }
+
+    final StreamSubscription<A> subA = streamA.listen((A value) {
+      latestA = value;
+      hasA = true;
+      emitIfReady();
+    }, onError: handleStreamError);
+    final StreamSubscription<B> subB = streamB.listen((B value) {
+      latestB = value;
+      hasB = true;
+      emitIfReady();
+    }, onError: handleStreamError);
+
+    controller.onCancel = () async {
+      await subA.cancel();
+      await subB.cancel();
+    };
+  });
 }
 
 Stream<R> _combineThreeStreams<A, B, C, R>(

@@ -76,6 +76,11 @@ class UserMediaEntriesTable extends Table {
       .named('work_id')
       .references(MediaWorksTable, #id, onDelete: KeyAction.cascade)();
   TextColumn get status => text().nullable()();
+  BoolColumn get isStatusAutoFromLog => boolean()
+      .named('is_status_auto_from_log')
+      .withDefault(const Constant<bool>(false))();
+  TextColumn get statusPriorToAutoLog =>
+      text().named('status_prior_to_auto_log').nullable()();
   BoolColumn get isFavourite => boolean()
       .named('is_favourite')
       .withDefault(const Constant<bool>(false))();
@@ -98,6 +103,7 @@ class UserMediaEntriesTable extends Table {
   List<String> get customConstraints => const <String>[
     'CHECK (account_user_id IS NULL OR length(account_user_id) = 36)',
     "CHECK (status IS NULL OR status IN ('watchlist', 'watching', 'completed', 'paused', 'dropped'))",
+    "CHECK (status_prior_to_auto_log IS NULL OR status_prior_to_auto_log IN ('watchlist'))",
     'CHECK (rating_steps IS NULL OR (rating_steps >= 1 AND rating_steps <= 10))',
   ];
 }
@@ -223,7 +229,7 @@ class AfterglowDatabase extends _$AfterglowDatabase {
   /// `media_works` while leaving personal tracking tables untouched.
   final bool seedPreviewCatalogue;
 
-  static const int currentSchemaVersion = 2;
+  static const int currentSchemaVersion = 3;
 
   @override
   int get schemaVersion => currentSchemaVersion;
@@ -249,8 +255,19 @@ class AfterglowDatabase extends _$AfterglowDatabase {
     onUpgrade: (Migrator m, int from, int to) async {
       await transaction(() async {
         if (from < 2) {
+          await _createV1PartialIndexes();
           await m.createTable(watchLogsTable);
           await _createV2WatchLogIndexes();
+        }
+        if (from < 3) {
+          await m.addColumn(
+            userMediaEntriesTable,
+            userMediaEntriesTable.isStatusAutoFromLog,
+          );
+          await m.addColumn(
+            userMediaEntriesTable,
+            userMediaEntriesTable.statusPriorToAutoLog,
+          );
         }
       });
     },

@@ -68,10 +68,10 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
   bool _matchesItem(TrackedMediaItem item, String normalizedQuery) {
     final MediaWork work = item.work;
     final bool categoryOk = switch (_selectedFilter) {
-      'Movies' => work.mediaType == MediaType.movie && !work.isAnime,
-      'Series' => work.mediaType == MediaType.tv && !work.isAnime,
-      'Anime' => work.isAnime,
-      'In Library' => item.isInPersonalLibrary,
+      'Movies' => MediaCategoryFilter.movies.matches(work),
+      'Series' => MediaCategoryFilter.series.matches(work),
+      'Anime' => MediaCategoryFilter.anime.matches(work),
+      'In Library' => item.isInCollection,
       'Watchlist' => item.isOnWatchlist,
       _ => true,
     };

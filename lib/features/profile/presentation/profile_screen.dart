@@ -50,6 +50,7 @@ class ProfileScreen extends ConsumerWidget {
       ),
       body: AfterglowFeedbackBannerOverlay(
         layoutTier: layoutTier,
+        hasFloatingDock: false,
         child: AfterglowAmbientStage(
           child: Align(
             alignment: Alignment.topCenter,
@@ -173,12 +174,6 @@ class ProfileScreen extends ConsumerWidget {
                                 label: 'Original-language titles',
                                 selected: prefs.preferOriginalTitles,
                                 onSelected: actions.setPreferOriginalTitles,
-                              ),
-                              AfterglowFilterChip(
-                                label: 'Veil unwatched episode spoilers',
-                                selected: prefs.hideUnwatchedEpisodeSpoilers,
-                                onSelected:
-                                    actions.setHideUnwatchedEpisodeSpoilers,
                               ),
                             ],
                           ),

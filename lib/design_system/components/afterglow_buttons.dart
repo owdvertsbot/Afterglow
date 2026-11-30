@@ -253,10 +253,10 @@ class _AfterglowFilterChipState extends State<AfterglowFilterChip> {
     final AfterglowColors colors = context.afterglowColors;
     final Color pillBg = widget.selected
         ? colors.spotlightPill
-        : (_hovered ? colors.surfaceCard : colors.surfaceSubtle);
-    final Color pillFg = widget.selected
-        ? colors.spotlightOnPill
-        : colors.textSecondary;
+        : (_enabled && _hovered ? colors.surfaceCard : colors.surfaceSubtle);
+    final Color pillFg = !_enabled
+        ? colors.textTertiary.withValues(alpha: 0.42)
+        : (widget.selected ? colors.spotlightOnPill : colors.textSecondary);
 
     return Semantics(
       button: true,

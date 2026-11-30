@@ -22,8 +22,10 @@ enum WatchlistSortOrder {
 enum WatchlistViewLayout { queueList, posterGrid }
 
 /// Dedicated Watchlist queue (`Tab 3`) supporting runtime/year sorting,
+/// consistent media/anime filtering (`M-4`), lazy sliver rendering (`M-8`),
 /// Tonight Queue swipe-left removal with `5s Undo` (paired with accessible
-/// button equivalents), one-tap viewing logging, and a welcoming starter state.
+/// button equivalents), truthful Movie vs. TV logging (`H-3`), and curated
+/// starter picks (`M-8`).
 class WatchlistScreen extends ConsumerStatefulWidget {
   const WatchlistScreen({super.key});
 
@@ -40,14 +42,16 @@ class _WatchlistScreenState extends ConsumerState<WatchlistScreen> {
     'All',
     'Movies',
     'Series',
+    'Anime',
     'Under 2h',
   ];
 
   bool _matchesFilter(TrackedMediaItem item) {
     final MediaWork work = item.work;
     return switch (_mediumFilter) {
-      'Movies' => work.mediaType == MediaType.movie,
-      'Series' => work.mediaType == MediaType.tv,
+      'Movies' => MediaCategoryFilter.movies.matches(work),
+      'Series' => MediaCategoryFilter.series.matches(work),
+      'Anime' => MediaCategoryFilter.anime.matches(work),
       'Under 2h' => work.isUnderTwoHours,
       _ => true,
     };
@@ -95,8 +99,8 @@ class _WatchlistScreenState extends ConsumerState<WatchlistScreen> {
     final AsyncValue<List<TrackedMediaItem>> watchlistAsync = ref.watch(
       watchlistItemsProvider,
     );
-    final AsyncValue<List<TrackedMediaItem>> catalogueAsync = ref.watch(
-      trackedCatalogueProvider,
+    final List<TrackedMediaItem> starters = ref.watch(
+      watchlistStarterItemsProvider,
     );
     final bool preferOriginal =
         ref.watch(userPreferencesProvider).asData?.value.preferOriginalTitles ??
@@ -109,17 +113,19 @@ class _WatchlistScreenState extends ConsumerState<WatchlistScreen> {
     final double bottomClearance = layoutTier == AfterglowLayoutSize.compact
         ? AfterglowSpacing.floatingDockClearance
         : AfterglowSpacing.xxl;
+    final double contentWidth =
+        (viewport.width.clamp(0.0, AfterglowSpacing.maxContentWidth)) -
+        (gutter * 2);
 
-    return SingleChildScrollView(
-      key: const PageStorageKey<String>('watchlist_scroll'),
-      padding: EdgeInsets.fromLTRB(
-        gutter,
-        AfterglowSpacing.xxs,
-        gutter,
-        bottomClearance,
-      ),
-      child: watchlistAsync.when(
-        loading: () => const Column(
+    return watchlistAsync.when(
+      loading: () => SingleChildScrollView(
+        padding: EdgeInsets.fromLTRB(
+          gutter,
+          AfterglowSpacing.xxs,
+          gutter,
+          bottomClearance,
+        ),
+        child: const Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: <Widget>[
             AfterglowShimmerBlock(width: 180, height: 22, borderRadius: 8),
@@ -129,29 +135,40 @@ class _WatchlistScreenState extends ConsumerState<WatchlistScreen> {
             AfterglowShimmerBlock(height: 108, borderRadius: 18),
           ],
         ),
-        error: (Object error, _) => AfterglowEmptyStateCard(
+      ),
+      error: (Object error, _) => SingleChildScrollView(
+        padding: EdgeInsets.fromLTRB(
+          gutter,
+          AfterglowSpacing.xxs,
+          gutter,
+          bottomClearance,
+        ),
+        child: AfterglowEmptyStateCard(
           illustration: AfterglowIllustrationKind.calmNotice,
           title: 'Could not open your Watchlist',
           message: error is StorageFailure
               ? error.userMessage
               : 'Your saved titles could not be read right now.',
           primaryActionLabel: 'Retry',
-          onPrimaryAction: () => ref.invalidate(trackedCatalogueProvider),
+          onPrimaryAction: () => ref.invalidate(personalLibraryItemsProvider),
         ),
-        data: (List<TrackedMediaItem> allQueued) {
-          final TrackingActionsController actions = ref.read(
-            trackingActionsProvider,
-          );
+      ),
+      data: (List<TrackedMediaItem> allQueued) {
+        final TrackingActionsController actions = ref.read(
+          trackingActionsProvider,
+        );
 
-          // 1. Welcoming First-Time / Empty State with Popular Starters
-          if (allQueued.isEmpty) {
-            final List<TrackedMediaItem> starters =
-                (catalogueAsync.asData?.value ?? const <TrackedMediaItem>[])
-                    .where((TrackedMediaItem item) => !item.hasBeenWatched)
-                    .take(6)
-                    .toList(growable: false);
-
-            return Column(
+        // 1. Welcoming First-Time / Empty State with Curated Starters (M-8)
+        if (allQueued.isEmpty) {
+          return SingleChildScrollView(
+            key: const PageStorageKey<String>('watchlist_empty_scroll'),
+            padding: EdgeInsets.fromLTRB(
+              gutter,
+              AfterglowSpacing.xxs,
+              gutter,
+              bottomClearance,
+            ),
+            child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: <Widget>[
                 AfterglowEmptyStateCard(
@@ -201,10 +218,18 @@ class _WatchlistScreenState extends ConsumerState<WatchlistScreen> {
                               statusMarker: MediaArtworkHelper.markerForItem(
                                 starters[i],
                               ),
+                              bookmarkSemanticLabel:
+                                  MediaArtworkHelper.cornerActionLabelForItem(
+                                    starters[i],
+                                  ),
                               onTap: () =>
                                   context.push('/work/${starters[i].work.id}'),
                               onBookmarkTap: () =>
-                                  actions.toggleWatchlist(starters[i].work),
+                                  MediaArtworkHelper.triggerCornerAction(
+                                    context,
+                                    item: starters[i],
+                                    actions: actions,
+                                  ),
                               onLongPress: () => showAfterglowQuickActionSheet(
                                 context,
                                 workId: starters[i].work.id,
@@ -219,159 +244,212 @@ class _WatchlistScreenState extends ConsumerState<WatchlistScreen> {
                   ),
                 ],
               ],
-            );
-          }
-
-          // 2. Populated Watchlist State
-          final List<TrackedMediaItem> filtered = _sortItems(
-            allQueued.where(_matchesFilter).toList(),
-            preferOriginal: preferOriginal,
+            ),
           );
+        }
 
-          return Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: <Widget>[
-              // Filter Chips (Full-width unclipped horizontal rail)
-              SingleChildScrollView(
-                scrollDirection: Axis.horizontal,
-                child: Row(
+        // 2. Populated Watchlist State (Lazy Sliver Rendering — M-8)
+        final List<TrackedMediaItem> filtered = _sortItems(
+          allQueued.where(_matchesFilter).toList(),
+          preferOriginal: preferOriginal,
+        );
+
+        final double textScale =
+            MediaQuery.textScalerOf(context).scale(14.0) / 14.0;
+        final int gridCols = contentWidth >= 860
+            ? 4
+            : (contentWidth >= 560 ? 3 : (textScale > 1.65 ? 1 : 2));
+        final int gridRowCount = (filtered.length + gridCols - 1) ~/ gridCols;
+
+        return CustomScrollView(
+          key: const PageStorageKey<String>('watchlist_scroll'),
+          slivers: <Widget>[
+            SliverPadding(
+              padding: EdgeInsets.fromLTRB(
+                gutter,
+                AfterglowSpacing.xxs,
+                gutter,
+                0,
+              ),
+              sliver: SliverToBoxAdapter(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: <Widget>[
-                    for (int i = 0; i < _filters.length; i++) ...<Widget>[
-                      AfterglowFilterChip(
-                        label: _filters[i] == 'All'
-                            ? 'All (${allQueued.length})'
-                            : _filters[i],
-                        selected: _mediumFilter == _filters[i],
-                        onSelected: (_) =>
-                            setState(() => _mediumFilter = _filters[i]),
+                    // Filter Chips (Full-width unclipped horizontal rail)
+                    SingleChildScrollView(
+                      scrollDirection: Axis.horizontal,
+                      child: Row(
+                        children: <Widget>[
+                          for (int i = 0; i < _filters.length; i++) ...<Widget>[
+                            AfterglowFilterChip(
+                              label: _filters[i] == 'All'
+                                  ? 'All (${allQueued.length})'
+                                  : _filters[i],
+                              selected: _mediumFilter == _filters[i],
+                              onSelected: (_) =>
+                                  setState(() => _mediumFilter = _filters[i]),
+                            ),
+                            if (i < _filters.length - 1)
+                              const SizedBox(width: AfterglowSpacing.xs),
+                          ],
+                        ],
                       ),
-                      if (i < _filters.length - 1)
-                        const SizedBox(width: AfterglowSpacing.xs),
+                    ),
+                    const SizedBox(height: AfterglowSpacing.xs),
+                    // Sort Pills (Runtime / Year / Recent / Title)
+                    SingleChildScrollView(
+                      scrollDirection: Axis.horizontal,
+                      child: Row(
+                        children: <Widget>[
+                          Text(
+                            'SORT',
+                            style: context.afterglowType.microBadge.copyWith(
+                              fontSize: 10,
+                              color: context.afterglowColors.textTertiary,
+                            ),
+                          ),
+                          const SizedBox(width: AfterglowSpacing.xs),
+                          for (
+                            int i = 0;
+                            i < WatchlistSortOrder.values.length;
+                            i++
+                          ) ...<Widget>[
+                            AfterglowFilterChip(
+                              label: WatchlistSortOrder.values[i].label,
+                              selected:
+                                  _sortOrder == WatchlistSortOrder.values[i],
+                              onSelected: (_) => setState(
+                                () => _sortOrder = WatchlistSortOrder.values[i],
+                              ),
+                            ),
+                            if (i < WatchlistSortOrder.values.length - 1)
+                              const SizedBox(width: 6),
+                          ],
+                        ],
+                      ),
+                    ),
+                    const SizedBox(height: AfterglowSpacing.md),
+                    if (filtered.isNotEmpty) ...<Widget>[
+                      Row(
+                        crossAxisAlignment: CrossAxisAlignment.center,
+                        children: <Widget>[
+                          Expanded(
+                            child: AfterglowSectionHeader(
+                              title: 'Queued to watch (${filtered.length})',
+                              subtitle:
+                                  _viewLayout == WatchlistViewLayout.queueList
+                                  ? 'Swipe left to remove or tap check to log a viewing'
+                                  : 'Tap any poster to view tracking details or log a watch',
+                            ),
+                          ),
+                          const SizedBox(width: AfterglowSpacing.xs),
+                          AfterglowIconButton(
+                            icon: _viewLayout == WatchlistViewLayout.queueList
+                                ? Icons.grid_view_rounded
+                                : Icons.view_agenda_outlined,
+                            semanticLabel:
+                                _viewLayout == WatchlistViewLayout.queueList
+                                ? 'Switch Watchlist to poster grid'
+                                : 'Switch Watchlist to tonight queue list',
+                            onPressed: () {
+                              setState(() {
+                                _viewLayout =
+                                    _viewLayout == WatchlistViewLayout.queueList
+                                    ? WatchlistViewLayout.posterGrid
+                                    : WatchlistViewLayout.queueList;
+                              });
+                            },
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: AfterglowSpacing.sm),
                     ],
                   ],
                 ),
               ),
-
-              const SizedBox(height: AfterglowSpacing.xs),
-
-              // Sort Pills (Runtime / Year / Recent / Title)
-              SingleChildScrollView(
-                scrollDirection: Axis.horizontal,
-                child: Row(
-                  children: <Widget>[
-                    Text(
-                      'SORT',
-                      style: context.afterglowType.microBadge.copyWith(
-                        fontSize: 10,
-                        color: context.afterglowColors.textTertiary,
-                      ),
-                    ),
-                    const SizedBox(width: AfterglowSpacing.xs),
-                    for (
-                      int i = 0;
-                      i < WatchlistSortOrder.values.length;
-                      i++
-                    ) ...<Widget>[
-                      AfterglowFilterChip(
-                        label: WatchlistSortOrder.values[i].label,
-                        selected: _sortOrder == WatchlistSortOrder.values[i],
-                        onSelected: (_) => setState(
-                          () => _sortOrder = WatchlistSortOrder.values[i],
-                        ),
-                      ),
-                      if (i < WatchlistSortOrder.values.length - 1)
-                        const SizedBox(width: 6),
-                    ],
-                  ],
+            ),
+            if (filtered.isEmpty)
+              SliverPadding(
+                padding: EdgeInsets.fromLTRB(
+                  gutter,
+                  0,
+                  gutter,
+                  bottomClearance,
                 ),
-              ),
-
-              const SizedBox(height: AfterglowSpacing.md),
-
-              if (filtered.isEmpty)
-                AfterglowEmptyStateCard(
-                  illustration: AfterglowIllustrationKind.calmNotice,
-                  title: 'No saved titles match "$_mediumFilter"',
-                  message:
-                      'Your Watchlist has ${allQueued.length} saved ${allQueued.length == 1 ? 'title' : 'titles'} under other filters.',
-                  primaryActionLabel: 'Show All Saved',
-                  onPrimaryAction: () => setState(() => _mediumFilter = 'All'),
-                )
-              else ...<Widget>[
-                Row(
-                  crossAxisAlignment: CrossAxisAlignment.center,
-                  children: <Widget>[
-                    Expanded(
-                      child: AfterglowSectionHeader(
-                        title: 'Queued to watch (${filtered.length})',
-                        subtitle: _viewLayout == WatchlistViewLayout.queueList
-                            ? 'Swipe left to remove or tap check to log a viewing'
-                            : 'Tap any poster to view tracking details or log a watch',
-                      ),
-                    ),
-                    const SizedBox(width: AfterglowSpacing.xs),
-                    AfterglowIconButton(
-                      icon: _viewLayout == WatchlistViewLayout.queueList
-                          ? Icons.grid_view_rounded
-                          : Icons.view_agenda_outlined,
-                      semanticLabel:
-                          _viewLayout == WatchlistViewLayout.queueList
-                          ? 'Switch Watchlist to poster grid'
-                          : 'Switch Watchlist to tonight queue list',
-                      onPressed: () {
-                        setState(() {
-                          _viewLayout =
-                              _viewLayout == WatchlistViewLayout.queueList
-                              ? WatchlistViewLayout.posterGrid
-                              : WatchlistViewLayout.queueList;
-                        });
-                      },
-                    ),
-                  ],
-                ),
-                const SizedBox(height: AfterglowSpacing.sm),
-                if (_viewLayout == WatchlistViewLayout.posterGrid)
-                  _WatchlistPosterGrid(
-                    items: filtered,
-                    preferOriginal: preferOriginal,
-                    onOpenDetails: (TrackedMediaItem item) =>
-                        context.push('/work/${item.work.id}'),
-                    onRemove: (TrackedMediaItem item) =>
-                        actions.removeFromWatchlistWithUndo(item.work),
-                    onQuickActions: (TrackedMediaItem item) =>
-                        showAfterglowQuickActionSheet(
-                          context,
-                          workId: item.work.id,
-                        ),
-                  )
-                else
-                  Column(
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: <Widget>[
-                      for (int i = 0; i < filtered.length; i++) ...<Widget>[
-                        _WatchlistQueueCard(
-                          item: filtered[i],
-                          preferOriginal: preferOriginal,
-                          onOpenDetails: () =>
-                              context.push('/work/${filtered[i].work.id}'),
-                          onLogViewing: () => showAfterglowWatchLogSheet(
-                            context,
-                            item: filtered[i],
-                          ),
-                          onRemove: () => actions.removeFromWatchlistWithUndo(
-                            filtered[i].work,
-                          ),
-                        ),
-                        if (i < filtered.length - 1)
-                          const SizedBox(height: AfterglowSpacing.sm),
-                      ],
-                    ],
+                sliver: SliverToBoxAdapter(
+                  child: AfterglowEmptyStateCard(
+                    illustration: AfterglowIllustrationKind.calmNotice,
+                    title: 'No saved titles match "$_mediumFilter"',
+                    message:
+                        'Your Watchlist has ${allQueued.length} saved ${allQueued.length == 1 ? 'title' : 'titles'} under other filters.',
+                    primaryActionLabel: 'Show All Saved',
+                    onPrimaryAction: () =>
+                        setState(() => _mediumFilter = 'All'),
                   ),
-              ],
-            ],
-          );
-        },
-      ),
+                ),
+              )
+            else if (_viewLayout == WatchlistViewLayout.posterGrid)
+              SliverPadding(
+                padding: EdgeInsets.fromLTRB(
+                  gutter,
+                  0,
+                  gutter,
+                  bottomClearance,
+                ),
+                sliver: SliverList.separated(
+                  itemCount: gridRowCount,
+                  separatorBuilder: (_, _) => const SizedBox(
+                    height: AfterglowSpacing.posterGridGapVertical,
+                  ),
+                  itemBuilder: (BuildContext context, int rowIndex) {
+                    return _PosterGridRow(
+                      items: filtered,
+                      rowIndex: rowIndex,
+                      cols: gridCols,
+                      preferOriginal: preferOriginal,
+                      onOpenDetails: (TrackedMediaItem item) =>
+                          context.push('/work/${item.work.id}'),
+                      onRemove: (TrackedMediaItem item) =>
+                          actions.removeFromWatchlistWithUndo(item.work),
+                      onQuickActions: (TrackedMediaItem item) =>
+                          showAfterglowQuickActionSheet(
+                            context,
+                            workId: item.work.id,
+                          ),
+                    );
+                  },
+                ),
+              )
+            else
+              SliverPadding(
+                padding: EdgeInsets.fromLTRB(
+                  gutter,
+                  0,
+                  gutter,
+                  bottomClearance,
+                ),
+                sliver: SliverList.separated(
+                  itemCount: filtered.length,
+                  separatorBuilder: (_, _) =>
+                      const SizedBox(height: AfterglowSpacing.sm),
+                  itemBuilder: (BuildContext context, int index) {
+                    final TrackedMediaItem item = filtered[index];
+                    return _WatchlistQueueCard(
+                      item: item,
+                      preferOriginal: preferOriginal,
+                      onOpenDetails: () =>
+                          context.push('/work/${item.work.id}'),
+                      onLogViewing: () =>
+                          showAfterglowWatchLogSheet(context, item: item),
+                      onRemove: () =>
+                          actions.removeFromWatchlistWithUndo(item.work),
+                    );
+                  },
+                ),
+              ),
+          ],
+        );
+      },
     );
   }
 }
@@ -397,6 +475,7 @@ class _WatchlistQueueCard extends StatelessWidget {
     final AfterglowTypography type = context.afterglowType;
     final MediaWork work = item.work;
     final bool isRewatchQueue = item.watchCount > 0;
+    final bool isTv = work.mediaType == MediaType.tv;
 
     return ClipRRect(
       borderRadius: BorderRadius.circular(AfterglowSpacing.radiusCard),
@@ -498,10 +577,12 @@ class _WatchlistQueueCard extends StatelessWidget {
                   ),
                 ),
               ),
-              // Accessible one-tap Log Viewing button (>= 48x48dp)
+              // Accessible one-tap Log Viewing button (>= 48x48dp, truthful TV wording — H-3)
               AfterglowIconButton(
                 icon: Icons.check_rounded,
-                semanticLabel: 'Mark ${work.title} watched and log viewing',
+                semanticLabel: isTv
+                    ? 'Log viewing for ${work.title}'
+                    : 'Mark ${work.title} watched and log viewing',
                 onPressed: onLogViewing,
               ),
               // Accessible non-gesture Remove from Watchlist button (>= 48x48dp)
@@ -519,9 +600,11 @@ class _WatchlistQueueCard extends StatelessWidget {
   }
 }
 
-class _WatchlistPosterGrid extends StatelessWidget {
-  const _WatchlistPosterGrid({
+class _PosterGridRow extends StatelessWidget {
+  const _PosterGridRow({
     required this.items,
+    required this.rowIndex,
+    required this.cols,
     required this.preferOriginal,
     required this.onOpenDetails,
     required this.onRemove,
@@ -529,6 +612,8 @@ class _WatchlistPosterGrid extends StatelessWidget {
   });
 
   final List<TrackedMediaItem> items;
+  final int rowIndex;
+  final int cols;
   final bool preferOriginal;
   final ValueChanged<TrackedMediaItem> onOpenDetails;
   final ValueChanged<TrackedMediaItem> onRemove;
@@ -536,51 +621,51 @@ class _WatchlistPosterGrid extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return LayoutBuilder(
-      builder: (BuildContext context, BoxConstraints constraints) {
-        final double textScale =
-            MediaQuery.textScalerOf(context).scale(14.0) / 14.0;
-        final int cols = constraints.maxWidth >= 860
-            ? 4
-            : (constraints.maxWidth >= 560 ? 3 : (textScale > 1.65 ? 1 : 2));
-        const double gap = AfterglowSpacing.posterGridGapHorizontal;
-        final double cardWidth =
-            (constraints.maxWidth - (cols - 1) * gap) / cols;
+    const double gap = AfterglowSpacing.posterGridGapHorizontal;
+    final int start = rowIndex * cols;
 
-        return Wrap(
-          spacing: gap,
-          runSpacing: AfterglowSpacing.posterGridGapVertical,
-          children: <Widget>[
-            for (final TrackedMediaItem item in items)
-              SizedBox(
-                width: cardWidth,
-                child: PosterCard(
-                  title: item.work.primaryTitle(
-                    preferOriginalTitles: preferOriginal,
-                  ),
-                  year: item.work.releaseYear,
-                  mediumLabel:
-                      item.work.formattedDuration ?? item.work.mediumBadgeLabel,
-                  rating:
-                      item.personalRating?.stars ?? item.work.communityRating,
-                  isPersonalRating: item.personalRating != null,
-                  isFavourite: item.isFavourite,
-                  watchCount: item.watchCount,
-                  assetPath: item.work.isBundledPoster
-                      ? item.work.posterPath
-                      : null,
-                  tmdbPosterPath: !item.work.isBundledPoster
-                      ? item.work.posterPath
-                      : null,
-                  statusMarker: PosterStatusMarker.watchlisted,
-                  onTap: () => onOpenDetails(item),
-                  onBookmarkTap: () => onRemove(item),
-                  onLongPress: () => onQuickActions(item),
-                ),
-              ),
-          ],
-        );
-      },
+    return Row(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: <Widget>[
+        for (int c = 0; c < cols; c++) ...<Widget>[
+          Expanded(
+            child: start + c < items.length
+                ? Builder(
+                    builder: (BuildContext context) {
+                      final TrackedMediaItem item = items[start + c];
+                      return PosterCard(
+                        title: item.work.primaryTitle(
+                          preferOriginalTitles: preferOriginal,
+                        ),
+                        year: item.work.releaseYear,
+                        mediumLabel:
+                            item.work.formattedDuration ??
+                            item.work.mediumBadgeLabel,
+                        rating:
+                            item.personalRating?.stars ??
+                            item.work.communityRating,
+                        isPersonalRating: item.personalRating != null,
+                        isFavourite: item.isFavourite,
+                        watchCount: item.watchCount,
+                        assetPath: item.work.isBundledPoster
+                            ? item.work.posterPath
+                            : null,
+                        tmdbPosterPath: !item.work.isBundledPoster
+                            ? item.work.posterPath
+                            : null,
+                        statusMarker: PosterStatusMarker.watchlisted,
+                        bookmarkSemanticLabel: 'Remove from Watchlist',
+                        onTap: () => onOpenDetails(item),
+                        onBookmarkTap: () => onRemove(item),
+                        onLongPress: () => onQuickActions(item),
+                      );
+                    },
+                  )
+                : const SizedBox.shrink(),
+          ),
+          if (c < cols - 1) const SizedBox(width: gap),
+        ],
+      ],
     );
   }
 }

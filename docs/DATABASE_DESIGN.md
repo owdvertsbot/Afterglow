@@ -1,8 +1,8 @@
 # Afterglow — Local-First SQLite, Cloud PostgreSQL & Sync Model
 
-> **Document Status:** Final Pre-Implementation Data & Sync Specification (v1.2 — `2026-11-29`)  
-> **Persistence Pair:** Local Device SQLite (`drift` `^2.35.4` + `drift_flutter` `^0.3.1`) ↔ Cloud Supabase PostgreSQL 17  
-> **Execution Boundary:** Planning specification only — **no databases, migrations, or Supabase projects have been created.**
+> **Document Status:** Active Local SQLite (`schemaVersion = 3`) & Planned Cloud Sync Specification (v1.3 — `2026-11-29`)
+> **Persistence Pair:** Local Device SQLite (`drift` `^2.35.4` + `drift_flutter` `^0.3.1`, implemented in M2/M2.1) ↔ Cloud Supabase PostgreSQL 17 *(pending M3/M6 approval)*
+> **Execution Boundary:** Local SQLite tracking tables (`media_works`, `user_media_entries`, `watch_logs`, `user_preferences`) are active on-device; **no cloud databases, Supabase migrations, or remote projects have been created yet.**
 
 ---
 
@@ -10,7 +10,7 @@
 
 1. **Local SQLite Is the Primary Interactive Store:** Every screen reads from and writes to local SQLite first. Local user tables use a nullable `account_user_id TEXT NULL` column (`NULL` for local-only device data; canonical 36-char RFC 4122 user UUID when linked to a Supabase account—**never** storing literal `'local'` in a UUID or user-ID column) enforced with SQLite partial unique indexes (`WHERE account_user_id IS NULL` and `WHERE account_user_id IS NOT NULL`).
 2. **Derived Counts Over Mutable Counter Columns:** Neither `watch_count` nor `watched_episodes_count` is synced as a blind Last-Write-Wins integer (which loses increments when two devices log viewings offline). Counts and *"Up Next"* pointers are **derived deterministically** from `watch_logs` and `episode_watch_states`.
-3. **Honest Historical Dates (Zero Fabricated Timestamps):** Partial memories (`Year Only`, `Month & Year`, `Unknown Past`) are stored as explicit nullable `(watched_year, watched_month, watched_day)` integers guarded by strict `CHECK` constraints—never faking `'2019-01-01'` dates.
+3. **Honest Historical Dates (Zero Fabricated Timestamps):** Partial memories (`Year Only`, `Month & Year`, `Unknown Past`) are stored as explicit nullable `(watched_year, watched_month, watched_day)` integers guarded by strict `CHECK` constraints and non-future calendar validation—never faking `'2019-01-01'` dates.
 4. **Separated Server Change Cursors, Receipt Timestamps & Client Edit Timestamps:** Delta pulls rely on a monotonic server sequence cursor (`server_change_seq BIGINT`), kept strictly separate from `server_received_at` and `client_edited_at`, with soft-delete tombstones (`deleted_at` / `is_watched = FALSE`) propagating removals across devices.
 5. **Simple Permanent-Account Cloud RLS:** Because Afterglow's local-first model uses permanent accounts only for cloud data (anonymous sign-ins disabled), cloud user tables enforce a clean `(SELECT auth.uid()) = user_id` check tested directly in `pgTAP`.
 
@@ -47,7 +47,7 @@ erDiagram
 
 | Table | Key Columns & Types | Important Constraints & Notes |
 | :--- | :--- | :--- |
-| `media_works` | `id UUID PK`, `media_type TEXT CHECK (media_type IN ('movie', 'tv'))`, `tmdb_id INT NOT NULL`, `title TEXT NOT NULL`, `original_title TEXT`, `original_language CHAR(2)`, `release_year SMALLINT`, `first_air_date DATE`, `status TEXT`, `runtime_minutes SMALLINT`, `season_count SMALLINT`, `episode_count INT`, `poster_path TEXT`, `poster_thumbhash TEXT NULL`, `backdrop_path TEXT`, `backdrop_thumbhash TEXT NULL`, `genres TEXT[]`, `origin_countries CHAR(2)[]`, `updated_at TIMESTAMPTZ` | `UNIQUE (media_type, tmdb_id)`. Populated lazily by `catalogue-gateway`. `*_thumbhash` columns are nullable and unused (`NULL`) until/unless server-side `ThumbHash` encoding is enabled post-M1. |
+| `media_works` | `id UUID PK`, `media_type TEXT CHECK (media_type IN ('movie', 'tv'))`, `tmdb_id INT NOT NULL`, `title TEXT NOT NULL`, `original_title TEXT`, `original_language CHAR(2)`, `release_year SMALLINT`, `first_air_date DATE`, `status TEXT`, `runtime_minutes SMALLINT`, `season_count SMALLINT`, `episode_count INT`, `poster_path TEXT`, `poster_thumbhash TEXT NULL`, `backdrop_path TEXT`, `backdrop_thumbhash TEXT NULL`, `genres TEXT[]`, `origin_countries CHAR(2)[]`, `updated_at TIMESTAMPTZ` | `UNIQUE (media_type, tmdb_id)`. Local upserts reconcile by composite `(media_type, tmdb_id)` first so metadata refreshes preserve existing local `media_works.id` foreign-key references across `user_media_entries` and `watch_logs`. `*_thumbhash` columns are nullable and unused (`NULL`) until/unless server-side `ThumbHash` encoding is enabled post-M1. |
 | `external_media_refs` | `work_id UUID FK`, `provider TEXT`, `external_id TEXT`, `media_scope TEXT`, `updated_at TIMESTAMPTZ` | `PRIMARY KEY (provider, external_id, media_scope)`. Stores `'tmdb'` plus passive `'imdb'` / `'tvdb'` IDs from TMDB `external_ids`. |
 | `media_seasons` | `id UUID PK`, `work_id UUID FK`, `season_number INT NOT NULL`, `title TEXT`, `episode_count INT`, `poster_path TEXT`, `air_date DATE`, `updated_at TIMESTAMPTZ` | `UNIQUE (work_id, season_number)`. `season_number = 0` represents Specials (excluded from main-story completion percentage by default). |
 | `media_episodes` | `id UUID PK`, `work_id UUID FK`, `season_id UUID FK`, `tmdb_episode_id INT NOT NULL`, `season_number INT NOT NULL`, `episode_number INT NOT NULL`, `title TEXT`, `overview TEXT`, `air_date DATE`, `runtime_minutes SMALLINT`, `still_path TEXT`, `still_thumbhash TEXT NULL`, `updated_at TIMESTAMPTZ` | `UNIQUE (work_id, tmdb_episode_id)` and `UNIQUE (season_id, episode_number)`. Keying `tmdb_episode_id` protects episode watch states if TMDB adjusts episode numbers inside an airing season! |
@@ -63,18 +63,19 @@ erDiagram
 - **`profiles`** *(Cloud only)*: `id UUID PK REFERENCES auth.users(id) ON DELETE CASCADE`, `display_name TEXT`, `created_at TIMESTAMPTZ`, `updated_at TIMESTAMPTZ`.
 - **`user_preferences`** *(Local + Cloud)*:
   - Cloud: `user_id UUID PK` · Local: `local_id INTEGER PK`, `account_user_id TEXT NULL` *(partial unique indexes ensuring at most 1 local-only row and 1 row per `account_user_id`)*
-  - `theme_mode TEXT DEFAULT 'system' CHECK (theme_mode IN ('system', 'dark', 'light'))`
+  - `theme_mode TEXT DEFAULT 'dark' CHECK (theme_mode IN ('system', 'dark', 'light'))` *(defaults to `'dark'` — *Night Premiere* — on first launch; `'light'` — *Daylight Iris* — and `'system'` are user-selectable)*
   - `prefer_original_titles BOOLEAN DEFAULT FALSE`
   - `hide_unwatched_episode_spoilers BOOLEAN DEFAULT TRUE`
   - `preferred_metadata_locale TEXT DEFAULT 'en-US'`
   - `client_edited_at TIMESTAMPTZ NOT NULL`, `server_received_at TIMESTAMPTZ NOT NULL`, `server_change_seq BIGINT GENERATED ALWAYS AS IDENTITY` *(Cloud)*
 
-#### 2. `user_media_entries` (Personal Library, Watchlist, Favourites & Half-Star Rating)
+#### 2. `user_media_entries` (Personal Library Collection, Watchlist, Favourites & Half-Star Rating)
 - Cloud: `user_id UUID NOT NULL`, `work_id UUID NOT NULL` — **`PRIMARY KEY (user_id, work_id)`** *(Local: `local_id INTEGER PK`, `account_user_id TEXT NULL`, `work_id TEXT NOT NULL` + partial unique indexes)*
 - `status TEXT NULL CHECK (status IN ('watchlist', 'watching', 'completed', 'paused', 'dropped'))` *(nullable so a user can rate or favourite a film even without setting a formal status if desired, or transition cleanly)*
+- `is_status_auto_from_log BOOLEAN NOT NULL DEFAULT FALSE`, `status_prior_to_auto_log TEXT NULL CHECK (status_prior_to_auto_log IS NULL OR status_prior_to_auto_log IN ('watchlist'))` *(local SQLite `schemaVersion = 3` provenance columns allowing deleting the sole viewing log that auto-derived a movie's `completed` or TV series' `watching` status to reconcile back to `NULL` or `'watchlist'` without clobbering explicit user status choices)*
 - `is_favourite BOOLEAN NOT NULL DEFAULT FALSE`
 - `rating_steps SMALLINT NULL CHECK (rating_steps BETWEEN 1 AND 10)` *(`1 = 0.5★` .. `10 = 5.0★`; exact integer arithmetic)*
-- `deleted_at TIMESTAMPTZ NULL` *(soft-delete tombstone when removed completely from library)*
+- `deleted_at TIMESTAMPTZ NULL` *(soft-delete tombstone when removed from active Collection; **independent of `watch_logs`**, so removing an item from Collection leaves historical viewing logs intact in the Viewing Diary)*
 - `added_at TIMESTAMPTZ NOT NULL`, `completed_at TIMESTAMPTZ NULL`
 - `status_client_edited_at TIMESTAMPTZ NOT NULL`, `favourite_client_edited_at TIMESTAMPTZ NOT NULL`, `rating_client_edited_at TIMESTAMPTZ NOT NULL` *(per-field client edit timestamps)*
 - `server_received_at TIMESTAMPTZ NOT NULL`, `server_change_seq BIGINT GENERATED ALWAYS AS IDENTITY` *(Cloud monotonic pull cursor)*

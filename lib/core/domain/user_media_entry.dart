@@ -46,6 +46,8 @@ final class UserMediaEntry {
     this.accountUserId,
     required this.workId,
     this.status,
+    this.isStatusAutoFromLog = false,
+    this.statusPriorToAutoLog,
     this.isFavourite = false,
     this.rating,
     this.deletedAtMs,
@@ -63,6 +65,15 @@ final class UserMediaEntry {
   final String? accountUserId;
   final String workId;
   final TrackingStatus? status;
+
+  /// `true` when [status] was automatically assigned by logging a viewing
+  /// rather than explicitly chosen by the user (`M-3`).
+  final bool isStatusAutoFromLog;
+
+  /// Optional prior status (e.g. [TrackingStatus.watchlist]) recorded before
+  /// [logViewing] auto-transitioned [status], restored if the sole viewing log
+  /// is deleted.
+  final TrackingStatus? statusPriorToAutoLog;
   final bool isFavourite;
   final HalfStarRating? rating;
   final int? deletedAtMs;

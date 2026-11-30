@@ -1338,6 +1338,31 @@ class $UserMediaEntriesTableTable extends UserMediaEntriesTable
     type: DriftSqlType.string,
     requiredDuringInsert: false,
   );
+  static const VerificationMeta _isStatusAutoFromLogMeta =
+      const VerificationMeta('isStatusAutoFromLog');
+  @override
+  late final GeneratedColumn<bool> isStatusAutoFromLog = GeneratedColumn<bool>(
+    'is_status_auto_from_log',
+    aliasedName,
+    false,
+    type: DriftSqlType.bool,
+    requiredDuringInsert: false,
+    defaultConstraints: GeneratedColumn.constraintIsAlways(
+      'CHECK ("is_status_auto_from_log" IN (0, 1))',
+    ),
+    defaultValue: const Constant<bool>(false),
+  );
+  static const VerificationMeta _statusPriorToAutoLogMeta =
+      const VerificationMeta('statusPriorToAutoLog');
+  @override
+  late final GeneratedColumn<String> statusPriorToAutoLog =
+      GeneratedColumn<String>(
+        'status_prior_to_auto_log',
+        aliasedName,
+        true,
+        type: DriftSqlType.string,
+        requiredDuringInsert: false,
+      );
   static const VerificationMeta _isFavouriteMeta = const VerificationMeta(
     'isFavourite',
   );
@@ -1456,6 +1481,8 @@ class $UserMediaEntriesTableTable extends UserMediaEntriesTable
     accountUserId,
     workId,
     status,
+    isStatusAutoFromLog,
+    statusPriorToAutoLog,
     isFavourite,
     ratingSteps,
     deletedAt,
@@ -1506,6 +1533,24 @@ class $UserMediaEntriesTableTable extends UserMediaEntriesTable
       context.handle(
         _statusMeta,
         status.isAcceptableOrUnknown(data['status']!, _statusMeta),
+      );
+    }
+    if (data.containsKey('is_status_auto_from_log')) {
+      context.handle(
+        _isStatusAutoFromLogMeta,
+        isStatusAutoFromLog.isAcceptableOrUnknown(
+          data['is_status_auto_from_log']!,
+          _isStatusAutoFromLogMeta,
+        ),
+      );
+    }
+    if (data.containsKey('status_prior_to_auto_log')) {
+      context.handle(
+        _statusPriorToAutoLogMeta,
+        statusPriorToAutoLog.isAcceptableOrUnknown(
+          data['status_prior_to_auto_log']!,
+          _statusPriorToAutoLogMeta,
+        ),
       );
     }
     if (data.containsKey('is_favourite')) {
@@ -1625,6 +1670,14 @@ class $UserMediaEntriesTableTable extends UserMediaEntriesTable
         DriftSqlType.string,
         data['${effectivePrefix}status'],
       ),
+      isStatusAutoFromLog: attachedDatabase.typeMapping.read(
+        DriftSqlType.bool,
+        data['${effectivePrefix}is_status_auto_from_log'],
+      )!,
+      statusPriorToAutoLog: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}status_prior_to_auto_log'],
+      ),
       isFavourite: attachedDatabase.typeMapping.read(
         DriftSqlType.bool,
         data['${effectivePrefix}is_favourite'],
@@ -1680,6 +1733,8 @@ class UserMediaEntryRow extends DataClass
   final String? accountUserId;
   final String workId;
   final String? status;
+  final bool isStatusAutoFromLog;
+  final String? statusPriorToAutoLog;
   final bool isFavourite;
   final int? ratingSteps;
   final int? deletedAt;
@@ -1695,6 +1750,8 @@ class UserMediaEntryRow extends DataClass
     this.accountUserId,
     required this.workId,
     this.status,
+    required this.isStatusAutoFromLog,
+    this.statusPriorToAutoLog,
     required this.isFavourite,
     this.ratingSteps,
     this.deletedAt,
@@ -1716,6 +1773,10 @@ class UserMediaEntryRow extends DataClass
     map['work_id'] = Variable<String>(workId);
     if (!nullToAbsent || status != null) {
       map['status'] = Variable<String>(status);
+    }
+    map['is_status_auto_from_log'] = Variable<bool>(isStatusAutoFromLog);
+    if (!nullToAbsent || statusPriorToAutoLog != null) {
+      map['status_prior_to_auto_log'] = Variable<String>(statusPriorToAutoLog);
     }
     map['is_favourite'] = Variable<bool>(isFavourite);
     if (!nullToAbsent || ratingSteps != null) {
@@ -1750,6 +1811,10 @@ class UserMediaEntryRow extends DataClass
       status: status == null && nullToAbsent
           ? const Value.absent()
           : Value(status),
+      isStatusAutoFromLog: Value(isStatusAutoFromLog),
+      statusPriorToAutoLog: statusPriorToAutoLog == null && nullToAbsent
+          ? const Value.absent()
+          : Value(statusPriorToAutoLog),
       isFavourite: Value(isFavourite),
       ratingSteps: ratingSteps == null && nullToAbsent
           ? const Value.absent()
@@ -1783,6 +1848,12 @@ class UserMediaEntryRow extends DataClass
       accountUserId: serializer.fromJson<String?>(json['accountUserId']),
       workId: serializer.fromJson<String>(json['workId']),
       status: serializer.fromJson<String?>(json['status']),
+      isStatusAutoFromLog: serializer.fromJson<bool>(
+        json['isStatusAutoFromLog'],
+      ),
+      statusPriorToAutoLog: serializer.fromJson<String?>(
+        json['statusPriorToAutoLog'],
+      ),
       isFavourite: serializer.fromJson<bool>(json['isFavourite']),
       ratingSteps: serializer.fromJson<int?>(json['ratingSteps']),
       deletedAt: serializer.fromJson<int?>(json['deletedAt']),
@@ -1809,6 +1880,8 @@ class UserMediaEntryRow extends DataClass
       'accountUserId': serializer.toJson<String?>(accountUserId),
       'workId': serializer.toJson<String>(workId),
       'status': serializer.toJson<String?>(status),
+      'isStatusAutoFromLog': serializer.toJson<bool>(isStatusAutoFromLog),
+      'statusPriorToAutoLog': serializer.toJson<String?>(statusPriorToAutoLog),
       'isFavourite': serializer.toJson<bool>(isFavourite),
       'ratingSteps': serializer.toJson<int?>(ratingSteps),
       'deletedAt': serializer.toJson<int?>(deletedAt),
@@ -1829,6 +1902,8 @@ class UserMediaEntryRow extends DataClass
     Value<String?> accountUserId = const Value.absent(),
     String? workId,
     Value<String?> status = const Value.absent(),
+    bool? isStatusAutoFromLog,
+    Value<String?> statusPriorToAutoLog = const Value.absent(),
     bool? isFavourite,
     Value<int?> ratingSteps = const Value.absent(),
     Value<int?> deletedAt = const Value.absent(),
@@ -1846,6 +1921,10 @@ class UserMediaEntryRow extends DataClass
         : this.accountUserId,
     workId: workId ?? this.workId,
     status: status.present ? status.value : this.status,
+    isStatusAutoFromLog: isStatusAutoFromLog ?? this.isStatusAutoFromLog,
+    statusPriorToAutoLog: statusPriorToAutoLog.present
+        ? statusPriorToAutoLog.value
+        : this.statusPriorToAutoLog,
     isFavourite: isFavourite ?? this.isFavourite,
     ratingSteps: ratingSteps.present ? ratingSteps.value : this.ratingSteps,
     deletedAt: deletedAt.present ? deletedAt.value : this.deletedAt,
@@ -1870,6 +1949,12 @@ class UserMediaEntryRow extends DataClass
           : this.accountUserId,
       workId: data.workId.present ? data.workId.value : this.workId,
       status: data.status.present ? data.status.value : this.status,
+      isStatusAutoFromLog: data.isStatusAutoFromLog.present
+          ? data.isStatusAutoFromLog.value
+          : this.isStatusAutoFromLog,
+      statusPriorToAutoLog: data.statusPriorToAutoLog.present
+          ? data.statusPriorToAutoLog.value
+          : this.statusPriorToAutoLog,
       isFavourite: data.isFavourite.present
           ? data.isFavourite.value
           : this.isFavourite,
@@ -1906,6 +1991,8 @@ class UserMediaEntryRow extends DataClass
           ..write('accountUserId: $accountUserId, ')
           ..write('workId: $workId, ')
           ..write('status: $status, ')
+          ..write('isStatusAutoFromLog: $isStatusAutoFromLog, ')
+          ..write('statusPriorToAutoLog: $statusPriorToAutoLog, ')
           ..write('isFavourite: $isFavourite, ')
           ..write('ratingSteps: $ratingSteps, ')
           ..write('deletedAt: $deletedAt, ')
@@ -1926,6 +2013,8 @@ class UserMediaEntryRow extends DataClass
     accountUserId,
     workId,
     status,
+    isStatusAutoFromLog,
+    statusPriorToAutoLog,
     isFavourite,
     ratingSteps,
     deletedAt,
@@ -1945,6 +2034,8 @@ class UserMediaEntryRow extends DataClass
           other.accountUserId == this.accountUserId &&
           other.workId == this.workId &&
           other.status == this.status &&
+          other.isStatusAutoFromLog == this.isStatusAutoFromLog &&
+          other.statusPriorToAutoLog == this.statusPriorToAutoLog &&
           other.isFavourite == this.isFavourite &&
           other.ratingSteps == this.ratingSteps &&
           other.deletedAt == this.deletedAt &&
@@ -1963,6 +2054,8 @@ class UserMediaEntriesTableCompanion
   final Value<String?> accountUserId;
   final Value<String> workId;
   final Value<String?> status;
+  final Value<bool> isStatusAutoFromLog;
+  final Value<String?> statusPriorToAutoLog;
   final Value<bool> isFavourite;
   final Value<int?> ratingSteps;
   final Value<int?> deletedAt;
@@ -1978,6 +2071,8 @@ class UserMediaEntriesTableCompanion
     this.accountUserId = const Value.absent(),
     this.workId = const Value.absent(),
     this.status = const Value.absent(),
+    this.isStatusAutoFromLog = const Value.absent(),
+    this.statusPriorToAutoLog = const Value.absent(),
     this.isFavourite = const Value.absent(),
     this.ratingSteps = const Value.absent(),
     this.deletedAt = const Value.absent(),
@@ -1994,6 +2089,8 @@ class UserMediaEntriesTableCompanion
     this.accountUserId = const Value.absent(),
     required String workId,
     this.status = const Value.absent(),
+    this.isStatusAutoFromLog = const Value.absent(),
+    this.statusPriorToAutoLog = const Value.absent(),
     this.isFavourite = const Value.absent(),
     this.ratingSteps = const Value.absent(),
     this.deletedAt = const Value.absent(),
@@ -2014,6 +2111,8 @@ class UserMediaEntriesTableCompanion
     Expression<String>? accountUserId,
     Expression<String>? workId,
     Expression<String>? status,
+    Expression<bool>? isStatusAutoFromLog,
+    Expression<String>? statusPriorToAutoLog,
     Expression<bool>? isFavourite,
     Expression<int>? ratingSteps,
     Expression<int>? deletedAt,
@@ -2030,6 +2129,10 @@ class UserMediaEntriesTableCompanion
       if (accountUserId != null) 'account_user_id': accountUserId,
       if (workId != null) 'work_id': workId,
       if (status != null) 'status': status,
+      if (isStatusAutoFromLog != null)
+        'is_status_auto_from_log': isStatusAutoFromLog,
+      if (statusPriorToAutoLog != null)
+        'status_prior_to_auto_log': statusPriorToAutoLog,
       if (isFavourite != null) 'is_favourite': isFavourite,
       if (ratingSteps != null) 'rating_steps': ratingSteps,
       if (deletedAt != null) 'deleted_at': deletedAt,
@@ -2051,6 +2154,8 @@ class UserMediaEntriesTableCompanion
     Value<String?>? accountUserId,
     Value<String>? workId,
     Value<String?>? status,
+    Value<bool>? isStatusAutoFromLog,
+    Value<String?>? statusPriorToAutoLog,
     Value<bool>? isFavourite,
     Value<int?>? ratingSteps,
     Value<int?>? deletedAt,
@@ -2067,6 +2172,8 @@ class UserMediaEntriesTableCompanion
       accountUserId: accountUserId ?? this.accountUserId,
       workId: workId ?? this.workId,
       status: status ?? this.status,
+      isStatusAutoFromLog: isStatusAutoFromLog ?? this.isStatusAutoFromLog,
+      statusPriorToAutoLog: statusPriorToAutoLog ?? this.statusPriorToAutoLog,
       isFavourite: isFavourite ?? this.isFavourite,
       ratingSteps: ratingSteps ?? this.ratingSteps,
       deletedAt: deletedAt ?? this.deletedAt,
@@ -2095,6 +2202,16 @@ class UserMediaEntriesTableCompanion
     }
     if (status.present) {
       map['status'] = Variable<String>(status.value);
+    }
+    if (isStatusAutoFromLog.present) {
+      map['is_status_auto_from_log'] = Variable<bool>(
+        isStatusAutoFromLog.value,
+      );
+    }
+    if (statusPriorToAutoLog.present) {
+      map['status_prior_to_auto_log'] = Variable<String>(
+        statusPriorToAutoLog.value,
+      );
     }
     if (isFavourite.present) {
       map['is_favourite'] = Variable<bool>(isFavourite.value);
@@ -2142,6 +2259,8 @@ class UserMediaEntriesTableCompanion
           ..write('accountUserId: $accountUserId, ')
           ..write('workId: $workId, ')
           ..write('status: $status, ')
+          ..write('isStatusAutoFromLog: $isStatusAutoFromLog, ')
+          ..write('statusPriorToAutoLog: $statusPriorToAutoLog, ')
           ..write('isFavourite: $isFavourite, ')
           ..write('ratingSteps: $ratingSteps, ')
           ..write('deletedAt: $deletedAt, ')
@@ -4529,6 +4648,8 @@ typedef $$UserMediaEntriesTableTableCreateCompanionBuilder =
       Value<String?> accountUserId,
       required String workId,
       Value<String?> status,
+      Value<bool> isStatusAutoFromLog,
+      Value<String?> statusPriorToAutoLog,
       Value<bool> isFavourite,
       Value<int?> ratingSteps,
       Value<int?> deletedAt,
@@ -4546,6 +4667,8 @@ typedef $$UserMediaEntriesTableTableUpdateCompanionBuilder =
       Value<String?> accountUserId,
       Value<String> workId,
       Value<String?> status,
+      Value<bool> isStatusAutoFromLog,
+      Value<String?> statusPriorToAutoLog,
       Value<bool> isFavourite,
       Value<int?> ratingSteps,
       Value<int?> deletedAt,
@@ -4611,6 +4734,16 @@ class $$UserMediaEntriesTableTableFilterComposer
 
   ColumnFilters<String> get status => $composableBuilder(
     column: $table.status,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<bool> get isStatusAutoFromLog => $composableBuilder(
+    column: $table.isStatusAutoFromLog,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get statusPriorToAutoLog => $composableBuilder(
+    column: $table.statusPriorToAutoLog,
     builder: (column) => ColumnFilters(column),
   );
 
@@ -4712,6 +4845,16 @@ class $$UserMediaEntriesTableTableOrderingComposer
     builder: (column) => ColumnOrderings(column),
   );
 
+  ColumnOrderings<bool> get isStatusAutoFromLog => $composableBuilder(
+    column: $table.isStatusAutoFromLog,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get statusPriorToAutoLog => $composableBuilder(
+    column: $table.statusPriorToAutoLog,
+    builder: (column) => ColumnOrderings(column),
+  );
+
   ColumnOrderings<bool> get isFavourite => $composableBuilder(
     column: $table.isFavourite,
     builder: (column) => ColumnOrderings(column),
@@ -4805,6 +4948,16 @@ class $$UserMediaEntriesTableTableAnnotationComposer
 
   GeneratedColumn<String> get status =>
       $composableBuilder(column: $table.status, builder: (column) => column);
+
+  GeneratedColumn<bool> get isStatusAutoFromLog => $composableBuilder(
+    column: $table.isStatusAutoFromLog,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<String> get statusPriorToAutoLog => $composableBuilder(
+    column: $table.statusPriorToAutoLog,
+    builder: (column) => column,
+  );
 
   GeneratedColumn<bool> get isFavourite => $composableBuilder(
     column: $table.isFavourite,
@@ -4919,6 +5072,8 @@ class $$UserMediaEntriesTableTableTableManager
                 Value<String?> accountUserId = const Value.absent(),
                 Value<String> workId = const Value.absent(),
                 Value<String?> status = const Value.absent(),
+                Value<bool> isStatusAutoFromLog = const Value.absent(),
+                Value<String?> statusPriorToAutoLog = const Value.absent(),
                 Value<bool> isFavourite = const Value.absent(),
                 Value<int?> ratingSteps = const Value.absent(),
                 Value<int?> deletedAt = const Value.absent(),
@@ -4934,6 +5089,8 @@ class $$UserMediaEntriesTableTableTableManager
                 accountUserId: accountUserId,
                 workId: workId,
                 status: status,
+                isStatusAutoFromLog: isStatusAutoFromLog,
+                statusPriorToAutoLog: statusPriorToAutoLog,
                 isFavourite: isFavourite,
                 ratingSteps: ratingSteps,
                 deletedAt: deletedAt,
@@ -4951,6 +5108,8 @@ class $$UserMediaEntriesTableTableTableManager
                 Value<String?> accountUserId = const Value.absent(),
                 required String workId,
                 Value<String?> status = const Value.absent(),
+                Value<bool> isStatusAutoFromLog = const Value.absent(),
+                Value<String?> statusPriorToAutoLog = const Value.absent(),
                 Value<bool> isFavourite = const Value.absent(),
                 Value<int?> ratingSteps = const Value.absent(),
                 Value<int?> deletedAt = const Value.absent(),
@@ -4966,6 +5125,8 @@ class $$UserMediaEntriesTableTableTableManager
                 accountUserId: accountUserId,
                 workId: workId,
                 status: status,
+                isStatusAutoFromLog: isStatusAutoFromLog,
+                statusPriorToAutoLog: statusPriorToAutoLog,
                 isFavourite: isFavourite,
                 ratingSteps: ratingSteps,
                 deletedAt: deletedAt,

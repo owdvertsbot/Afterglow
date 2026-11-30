@@ -1,4 +1,5 @@
 import 'dart:async' show unawaited;
+import 'dart:math' as math;
 
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -15,10 +16,12 @@ Future<void> showAfterglowWatchLogSheet(
   BuildContext context, {
   required TrackedMediaItem item,
   ResolvedWatchLog? existingLog,
+  DateTime? referenceDate,
 }) {
   final AfterglowColors colors = context.afterglowColors;
   return showModalBottomSheet<void>(
     context: context,
+    useRootNavigator: true,
     isScrollControlled: true,
     useSafeArea: true,
     backgroundColor: colors.surfaceSheet,
@@ -29,33 +32,48 @@ Future<void> showAfterglowWatchLogSheet(
       ),
     ),
     builder: (BuildContext sheetContext) {
-      return WatchLogSheet(item: item, existingLog: existingLog);
+      return WatchLogSheet(
+        item: item,
+        existingLog: existingLog,
+        referenceDate: referenceDate,
+      );
     },
   );
 }
 
 /// Effortless viewing & rewatch recorder supporting all four approved
 /// historical date precisions (`Exact Day`, `Month & Year`, `Year Only`, and
-/// `Watched in Past`) without inventing calendar dates.
+/// `Watched in Past`) without inventing calendar dates or allowing future
+/// dates (`M-5`), and applying truthful Movie vs. TV Series status transitions
+/// (`H-3`).
 class WatchLogSheet extends ConsumerStatefulWidget {
-  const WatchLogSheet({super.key, required this.item, this.existingLog});
+  const WatchLogSheet({
+    super.key,
+    required this.item,
+    this.existingLog,
+    this.referenceDate,
+  });
 
   final TrackedMediaItem item;
   final ResolvedWatchLog? existingLog;
+
+  /// Optional single consistent reference calendar date (`M-5`); defaults to
+  /// `DateTime.now()` once when the sheet opens.
+  final DateTime? referenceDate;
 
   @override
   ConsumerState<WatchLogSheet> createState() => _WatchLogSheetState();
 }
 
 class _WatchLogSheetState extends ConsumerState<WatchLogSheet> {
-  late final DateTime _today = DateTime.now();
+  late final DateTime _today;
   late WatchDatePrecision _precision;
   late int _year;
   late int _month;
   late int _day;
   HalfStarRating? _rating;
   bool _manualRewatch = false;
-  bool _markCompleted = true;
+  bool _markStatusTransition = true;
   bool _syncOverallRating = true;
   bool _submitting = false;
   String? _validationError;
@@ -65,8 +83,13 @@ class _WatchLogSheetState extends ConsumerState<WatchLogSheet> {
   @override
   void initState() {
     super.initState();
+    final DateTime rawRef =
+        widget.referenceDate ?? ref.read(currentLocalDateBuilderProvider)();
+    _today = DateTime(rawRef.year, rawRef.month, rawRef.day);
+
     final ResolvedWatchLog? editing = widget.existingLog;
     if (editing != null) {
+      // Preserve existing valid historical dates without silent mutation (M-5).
       final FlexibleWatchDate date = editing.log.watchDate;
       _precision = date.precision;
       _year = date.year ?? _today.year;
@@ -84,42 +107,58 @@ class _WatchLogSheetState extends ConsumerState<WatchLogSheet> {
       _day = _today.day;
       _rating = widget.item.personalRating;
       _manualRewatch = false;
-      _markCompleted =
-          widget.item.work.mediaType == MediaType.movie ||
-          widget.item.isOnWatchlist;
+      _markStatusTransition = true;
       _syncOverallRating = true;
     }
   }
 
-  void _clampDayIfNeeded() {
-    final int maxDay = FlexibleWatchDate.daysInMonth(_year, _month);
-    if (_day > maxDay) {
-      _day = maxDay;
+  /// Clamps day to month/leap-year length and clamps interactive edits against
+  /// `_today` so future dates can never be stepped into (`M-5`).
+  void _clampInteractiveDateBounds() {
+    if (_year > _today.year) {
+      _year = _today.year;
+    }
+    if (_year == _today.year && _month > _today.month) {
+      _month = _today.month;
+    }
+    final int maxCalendarDay = FlexibleWatchDate.daysInMonth(_year, _month);
+    final int maxAllowedDay = (_year == _today.year && _month == _today.month)
+        ? math.min(maxCalendarDay, _today.day)
+        : maxCalendarDay;
+    if (_day > maxAllowedDay) {
+      _day = maxAllowedDay;
     }
   }
 
   void _selectQuickDate(DateTime target) {
+    final DateTime cleanTarget = DateTime(
+      target.year,
+      target.month,
+      target.day,
+    );
+    final DateTime bounded = cleanTarget.isAfter(_today) ? _today : cleanTarget;
     HapticFeedback.selectionClick();
     setState(() {
       _precision = WatchDatePrecision.exactDay;
-      _year = target.year;
-      _month = target.month;
-      _day = target.day;
+      _year = bounded.year;
+      _month = bounded.month;
+      _day = bounded.day;
       _validationError = null;
     });
   }
 
   Future<void> _openCalendarPicker() async {
-    final DateTime initial = DateTime(
-      _year.clamp(FlexibleWatchDate.minYear, _today.year + 1),
+    final DateTime candidate = DateTime(
+      _year.clamp(FlexibleWatchDate.minYear, _today.year),
       _month,
       _day.clamp(1, FlexibleWatchDate.daysInMonth(_year, _month)),
     );
+    final DateTime initial = candidate.isAfter(_today) ? _today : candidate;
     final DateTime? picked = await showDatePicker(
       context: context,
-      initialDate: initial.isAfter(_today) ? _today : initial,
+      initialDate: initial,
       firstDate: DateTime(FlexibleWatchDate.minYear),
-      lastDate: DateTime(_today.year + 1, 12, 31),
+      lastDate: _today,
     );
     if (picked != null && mounted) {
       _selectQuickDate(picked);
@@ -149,6 +188,7 @@ class _WatchLogSheetState extends ConsumerState<WatchLogSheet> {
     final FlexibleWatchDate validatedDate;
     try {
       validatedDate = _buildSelectedWatchDate();
+      validatedDate.ensureNotInFuture(_today);
     } on DomainValidationException catch (e) {
       setState(() => _validationError = e.userMessage);
       return;
@@ -190,7 +230,7 @@ class _WatchLogSheetState extends ConsumerState<WatchLogSheet> {
           rating: _rating,
           updateOverallRating: _syncOverallRating && _rating != null,
           isRewatchOverride: rewatchOverride,
-          markCompletedIfQueued: _markCompleted,
+          markCompletedIfQueued: _markStatusTransition,
         );
         if (created != null && mounted) {
           unawaited(HapticFeedback.lightImpact());
@@ -230,6 +270,20 @@ class _WatchLogSheetState extends ConsumerState<WatchLogSheet> {
     }
   }
 
+  String? _statusTransitionChipLabel(MediaWork work) {
+    if (_isEditing) {
+      return null;
+    }
+    final bool isTv = work.mediaType == MediaType.tv;
+    if (widget.item.isOnWatchlist) {
+      return isTv ? 'Move Watchlist → Watching' : 'Move Watchlist → Completed';
+    }
+    if (widget.item.status == null) {
+      return isTv ? 'Set status to Watching' : 'Mark Completed';
+    }
+    return null;
+  }
+
   @override
   Widget build(BuildContext context) {
     final AfterglowColors colors = context.afterglowColors;
@@ -247,6 +301,7 @@ class _WatchLogSheetState extends ConsumerState<WatchLogSheet> {
     final bool effectiveRewatch = autoRewatch || _manualRewatch;
 
     final FlexibleWatchDate previewDate = _buildSelectedWatchDate();
+    final String? transitionChipLabel = _statusTransitionChipLabel(work);
 
     return Padding(
       padding: EdgeInsets.only(bottom: bottomInset),
@@ -355,7 +410,7 @@ class _WatchLogSheetState extends ConsumerState<WatchLogSheet> {
                       HapticFeedback.selectionClick();
                       setState(() {
                         _precision = mode;
-                        _clampDayIfNeeded();
+                        _clampInteractiveDateBounds();
                         _validationError = null;
                       });
                     },
@@ -384,35 +439,56 @@ class _WatchLogSheetState extends ConsumerState<WatchLogSheet> {
                   onYearChanged: (int nextYear) {
                     setState(() {
                       _year = nextYear;
-                      _clampDayIfNeeded();
+                      _clampInteractiveDateBounds();
+                      _validationError = null;
                     });
                   },
                   onMonthChanged: (int nextMonth) {
                     setState(() {
                       _month = nextMonth;
-                      _clampDayIfNeeded();
+                      _clampInteractiveDateBounds();
+                      _validationError = null;
                     });
                   },
                   onDayChanged: (int nextDay) {
-                    setState(() => _day = nextDay);
+                    setState(() {
+                      _day = nextDay;
+                      _clampInteractiveDateBounds();
+                      _validationError = null;
+                    });
                   },
                 ),
                 WatchDatePrecision.yearMonth => _YearMonthControls(
-                  currentYear: _today.year,
+                  today: _today,
                   year: _year,
                   month: _month,
                   previewText: previewDate.formatHuman(),
-                  onYearChanged: (int nextYear) =>
-                      setState(() => _year = nextYear),
-                  onMonthChanged: (int nextMonth) =>
-                      setState(() => _month = nextMonth),
+                  onYearChanged: (int nextYear) {
+                    setState(() {
+                      _year = nextYear;
+                      _clampInteractiveDateBounds();
+                      _validationError = null;
+                    });
+                  },
+                  onMonthChanged: (int nextMonth) {
+                    setState(() {
+                      _month = nextMonth;
+                      _clampInteractiveDateBounds();
+                      _validationError = null;
+                    });
+                  },
                 ),
                 WatchDatePrecision.yearOnly => _YearOnlyControls(
                   currentYear: _today.year,
                   year: _year,
                   releaseYear: work.releaseYear,
-                  onYearChanged: (int nextYear) =>
-                      setState(() => _year = nextYear),
+                  onYearChanged: (int nextYear) {
+                    setState(() {
+                      _year = nextYear;
+                      _clampInteractiveDateBounds();
+                      _validationError = null;
+                    });
+                  },
                 ),
                 WatchDatePrecision.unknownPast => Row(
                   children: <Widget>[
@@ -452,7 +528,7 @@ class _WatchLogSheetState extends ConsumerState<WatchLogSheet> {
 
             const SizedBox(height: AfterglowSpacing.md),
 
-            // 3. Rewatch & Status Coordination
+            // 3. Rewatch & Truthful Status Coordination (H-3)
             Wrap(
               spacing: AfterglowSpacing.xs,
               runSpacing: AfterglowSpacing.xs,
@@ -465,12 +541,12 @@ class _WatchLogSheetState extends ConsumerState<WatchLogSheet> {
                     onSelected: (bool next) =>
                         setState(() => _manualRewatch = next),
                   ),
-                if (!_isEditing && widget.item.isOnWatchlist)
+                if (transitionChipLabel != null)
                   AfterglowFilterChip(
-                    label: 'Move Watchlist → Completed',
-                    selected: _markCompleted,
+                    label: transitionChipLabel,
+                    selected: _markStatusTransition,
                     onSelected: (bool next) =>
-                        setState(() => _markCompleted = next),
+                        setState(() => _markStatusTransition = next),
                   ),
                 if (_isEditing && _rating != null)
                   AfterglowFilterChip(
@@ -581,7 +657,11 @@ class _ExactDayControls extends StatelessWidget {
         year == yesterday.year &&
         month == yesterday.month &&
         day == yesterday.day;
-    final int maxDays = FlexibleWatchDate.daysInMonth(year, month);
+    final int calendarDaysInMonth = FlexibleWatchDate.daysInMonth(year, month);
+    final int maxAllowedDay = (year == today.year && month == today.month)
+        ? math.min(calendarDaysInMonth, today.day)
+        : calendarDaysInMonth;
+    final int maxAllowedMonth = year == today.year ? today.month : 12;
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
@@ -618,13 +698,17 @@ class _ExactDayControls extends StatelessWidget {
               label: 'Day $day',
               semanticLabel: 'Watched day',
               onDecrement: day > 1 ? () => onDayChanged(day - 1) : null,
-              onIncrement: day < maxDays ? () => onDayChanged(day + 1) : null,
+              onIncrement: day < maxAllowedDay
+                  ? () => onDayChanged(day + 1)
+                  : null,
             ),
             _StepperPill(
               label: FlexibleWatchDate.monthShortName(month),
               semanticLabel: 'Watched month',
               onDecrement: month > 1 ? () => onMonthChanged(month - 1) : null,
-              onIncrement: month < 12 ? () => onMonthChanged(month + 1) : null,
+              onIncrement: month < maxAllowedMonth
+                  ? () => onMonthChanged(month + 1)
+                  : null,
             ),
             _StepperPill(
               label: '$year',
@@ -632,7 +716,7 @@ class _ExactDayControls extends StatelessWidget {
               onDecrement: year > FlexibleWatchDate.minYear
                   ? () => onYearChanged(year - 1)
                   : null,
-              onIncrement: year < today.year + 1
+              onIncrement: year < today.year
                   ? () => onYearChanged(year + 1)
                   : null,
             ),
@@ -645,7 +729,7 @@ class _ExactDayControls extends StatelessWidget {
 
 class _YearMonthControls extends StatelessWidget {
   const _YearMonthControls({
-    required this.currentYear,
+    required this.today,
     required this.year,
     required this.month,
     required this.previewText,
@@ -653,7 +737,7 @@ class _YearMonthControls extends StatelessWidget {
     required this.onMonthChanged,
   });
 
-  final int currentYear;
+  final DateTime today;
   final int year;
   final int month;
   final String previewText;
@@ -678,7 +762,7 @@ class _YearMonthControls extends StatelessWidget {
               onDecrement: year > FlexibleWatchDate.minYear
                   ? () => onYearChanged(year - 1)
                   : null,
-              onIncrement: year < currentYear + 1
+              onIncrement: year < today.year
                   ? () => onYearChanged(year + 1)
                   : null,
             ),
@@ -690,10 +774,17 @@ class _YearMonthControls extends StatelessWidget {
           runSpacing: 6,
           children: <Widget>[
             for (int m = 1; m <= 12; m++)
-              AfterglowFilterChip(
-                label: FlexibleWatchDate.monthShortName(m),
-                selected: month == m,
-                onSelected: (_) => onMonthChanged(m),
+              Builder(
+                builder: (BuildContext context) {
+                  final bool isFutureMonth =
+                      year > today.year ||
+                      (year == today.year && m > today.month);
+                  return AfterglowFilterChip(
+                    label: FlexibleWatchDate.monthShortName(m),
+                    selected: month == m,
+                    onSelected: isFutureMonth ? null : (_) => onMonthChanged(m),
+                  );
+                },
               ),
           ],
         ),
@@ -730,7 +821,7 @@ class _YearOnlyControls extends StatelessWidget {
       currentYear,
       currentYear - 1,
       currentYear - 2,
-      ?releaseYear,
+      if (releaseYear != null && releaseYear! <= currentYear) releaseYear!,
     }.toList()..sort((int a, int b) => b.compareTo(a));
 
     return Column(
@@ -742,7 +833,7 @@ class _YearOnlyControls extends StatelessWidget {
           onDecrement: year > FlexibleWatchDate.minYear
               ? () => onYearChanged(year - 1)
               : null,
-          onIncrement: year < currentYear + 1
+          onIncrement: year < currentYear
               ? () => onYearChanged(year + 1)
               : null,
         ),

@@ -25,9 +25,11 @@ enum LibrarySortOrder {
 
 /// Personal Library & Viewing Logs screen (`Tab 4`).
 ///
-/// Combines a responsive `2:3` Poster Grid / Detailed List collection (with
-/// status & medium filters and sorting) with a dedicated chronological Viewing
-/// Logs diary so status tracking and individual watch logs stay unmistakable.
+/// Enforces unambiguous separation between active Collection membership and
+/// historical Viewing Logs (`H-2`), truthful TV-series completion filtering
+/// (`H-3`), consistent `Movies` / `Series` / `Anime` filtering (`M-4`),
+/// consistent `PosterCard` corner actions (`M-2`), and lazy sliver rendering
+/// for large poster collections (`M-8`).
 class LibraryScreen extends ConsumerStatefulWidget {
   const LibraryScreen({super.key});
 
@@ -56,11 +58,14 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
     'All Media',
     'Movies',
     'Series',
+    'Anime',
   ];
 
   bool _matchesCollectionFilters(TrackedMediaItem item) {
     final bool statusMatch = switch (_statusFilter) {
-      'Completed' => item.hasBeenWatched,
+      // Truthful completion match (H-3): never implies a Watching TV series
+      // with a viewing log is Completed.
+      'Completed' => item.isCompleted,
       'Watching' => item.isWatching,
       'Watchlist' => item.isOnWatchlist,
       'Favourites' => item.isFavourite,
@@ -71,8 +76,9 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
     if (!statusMatch) return false;
 
     return switch (_mediumFilter) {
-      'Movies' => item.work.mediaType == MediaType.movie,
-      'Series' => item.work.mediaType == MediaType.tv,
+      'Movies' => MediaCategoryFilter.movies.matches(item.work),
+      'Series' => MediaCategoryFilter.series.matches(item.work),
+      'Anime' => MediaCategoryFilter.anime.matches(item.work),
       _ => true,
     };
   }
@@ -117,6 +123,7 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
     final AfterglowTypography type = context.afterglowType;
     return showModalBottomSheet<void>(
       context: context,
+      useRootNavigator: true,
       useSafeArea: true,
       backgroundColor: colors.surfaceSheet,
       barrierColor: const Color(0xB8050508),
@@ -193,118 +200,170 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
     final double bottomClearance = layoutTier == AfterglowLayoutSize.compact
         ? AfterglowSpacing.floatingDockClearance
         : AfterglowSpacing.xxl;
+    final double contentWidth =
+        (viewport.width.clamp(0.0, AfterglowSpacing.maxContentWidth)) -
+        (gutter * 2);
 
-    return SingleChildScrollView(
+    return CustomScrollView(
       key: const PageStorageKey<String>('library_scroll'),
-      padding: EdgeInsets.fromLTRB(
-        gutter,
-        AfterglowSpacing.xxs,
-        gutter,
-        bottomClearance,
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: <Widget>[
-          // Top Mode Switch (Collection vs. Viewing Logs) + Grid/List Toggle
-          Row(
-            children: <Widget>[
-              Expanded(
-                child: Wrap(
-                  spacing: AfterglowSpacing.xs,
-                  runSpacing: AfterglowSpacing.xs,
+      slivers: <Widget>[
+        SliverPadding(
+          padding: EdgeInsets.fromLTRB(gutter, AfterglowSpacing.xxs, gutter, 0),
+          sliver: SliverToBoxAdapter(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: <Widget>[
+                // Top Mode Switch (Collection vs. Viewing Logs) + Grid/List Toggle
+                Row(
                   children: <Widget>[
-                    AfterglowFilterChip(
-                      label: 'Collection (${counts.totalTracked})',
-                      selected: _section == LibrarySectionTab.collection,
-                      onSelected: (_) => setState(
-                        () => _section = LibrarySectionTab.collection,
+                    Expanded(
+                      child: Wrap(
+                        spacing: AfterglowSpacing.xs,
+                        runSpacing: AfterglowSpacing.xs,
+                        children: <Widget>[
+                          AfterglowFilterChip(
+                            label: 'Collection (${counts.totalTracked})',
+                            selected: _section == LibrarySectionTab.collection,
+                            onSelected: (_) => setState(
+                              () => _section = LibrarySectionTab.collection,
+                            ),
+                          ),
+                          AfterglowFilterChip(
+                            label: 'Viewing Logs (${counts.watchLogs})',
+                            selected: _section == LibrarySectionTab.viewingLogs,
+                            onSelected: (_) => setState(
+                              () => _section = LibrarySectionTab.viewingLogs,
+                            ),
+                          ),
+                        ],
                       ),
                     ),
-                    AfterglowFilterChip(
-                      label: 'Viewing Logs (${counts.watchLogs})',
-                      selected: _section == LibrarySectionTab.viewingLogs,
-                      onSelected: (_) => setState(
-                        () => _section = LibrarySectionTab.viewingLogs,
+                    if (_section == LibrarySectionTab.collection &&
+                        counts.totalTracked > 0)
+                      AfterglowIconButton(
+                        icon: _layout == LibraryCollectionLayout.posterGrid
+                            ? Icons.view_list_rounded
+                            : Icons.grid_view_rounded,
+                        semanticLabel:
+                            _layout == LibraryCollectionLayout.posterGrid
+                            ? 'Switch Library to detailed list view'
+                            : 'Switch Library to poster grid view',
+                        onPressed: () {
+                          setState(() {
+                            _layout =
+                                _layout == LibraryCollectionLayout.posterGrid
+                                ? LibraryCollectionLayout.detailedList
+                                : LibraryCollectionLayout.posterGrid;
+                          });
+                        },
                       ),
-                    ),
                   ],
                 ),
-              ),
-              if (_section == LibrarySectionTab.collection &&
-                  counts.totalTracked > 0)
-                AfterglowIconButton(
-                  icon: _layout == LibraryCollectionLayout.posterGrid
-                      ? Icons.view_list_rounded
-                      : Icons.grid_view_rounded,
-                  semanticLabel: _layout == LibraryCollectionLayout.posterGrid
-                      ? 'Switch Library to detailed list view'
-                      : 'Switch Library to poster grid view',
-                  onPressed: () {
-                    setState(() {
-                      _layout = _layout == LibraryCollectionLayout.posterGrid
-                          ? LibraryCollectionLayout.detailedList
-                          : LibraryCollectionLayout.posterGrid;
-                    });
-                  },
-                ),
-            ],
-          ),
-
-          const SizedBox(height: AfterglowSpacing.md),
-
-          if (_section == LibrarySectionTab.collection)
-            _buildCollectionBody(
-              context,
-              libraryAsync: libraryAsync,
-              preferOriginal: preferOriginal,
-            )
-          else
-            _buildViewingLogsBody(
-              context,
-              diaryAsync: diaryAsync,
-              preferOriginal: preferOriginal,
+                const SizedBox(height: AfterglowSpacing.md),
+              ],
             ),
-        ],
-      ),
+          ),
+        ),
+        if (_section == LibrarySectionTab.collection)
+          ..._buildCollectionSlivers(
+            context,
+            libraryAsync: libraryAsync,
+            counts: counts,
+            preferOriginal: preferOriginal,
+            gutter: gutter,
+            bottomClearance: bottomClearance,
+            contentWidth: contentWidth,
+          )
+        else
+          ..._buildViewingLogsSlivers(
+            context,
+            diaryAsync: diaryAsync,
+            preferOriginal: preferOriginal,
+            gutter: gutter,
+            bottomClearance: bottomClearance,
+          ),
+      ],
     );
   }
 
-  Widget _buildCollectionBody(
+  List<Widget> _buildCollectionSlivers(
     BuildContext context, {
     required AsyncValue<List<TrackedMediaItem>> libraryAsync,
+    required LibrarySummaryCounts counts,
     required bool preferOriginal,
+    required double gutter,
+    required double bottomClearance,
+    required double contentWidth,
   }) {
     return libraryAsync.when(
-      loading: () => const Column(
-        children: <Widget>[
-          AfterglowShimmerBlock(height: 180, borderRadius: 18),
-          SizedBox(height: AfterglowSpacing.sm),
-          AfterglowShimmerBlock(height: 180, borderRadius: 18),
-        ],
-      ),
-      error: (Object error, _) => AfterglowEmptyStateCard(
-        illustration: AfterglowIllustrationKind.calmNotice,
-        title: 'Could not load your Library',
-        message: error is StorageFailure
-            ? error.userMessage
-            : 'Your local collection could not be read right now.',
-        primaryActionLabel: 'Retry',
-        onPrimaryAction: () => ref.invalidate(trackedCatalogueProvider),
-      ),
+      loading: () => <Widget>[
+        SliverPadding(
+          padding: EdgeInsets.fromLTRB(gutter, 0, gutter, bottomClearance),
+          sliver: const SliverToBoxAdapter(
+            child: Column(
+              children: <Widget>[
+                AfterglowShimmerBlock(height: 180, borderRadius: 18),
+                SizedBox(height: AfterglowSpacing.sm),
+                AfterglowShimmerBlock(height: 180, borderRadius: 18),
+              ],
+            ),
+          ),
+        ),
+      ],
+      error: (Object error, _) => <Widget>[
+        SliverPadding(
+          padding: EdgeInsets.fromLTRB(gutter, 0, gutter, bottomClearance),
+          sliver: SliverToBoxAdapter(
+            child: AfterglowEmptyStateCard(
+              illustration: AfterglowIllustrationKind.calmNotice,
+              title: 'Could not load your Library',
+              message: error is StorageFailure
+                  ? error.userMessage
+                  : 'Your local collection could not be read right now.',
+              primaryActionLabel: 'Retry',
+              onPrimaryAction: () =>
+                  ref.invalidate(personalLibraryItemsProvider),
+            ),
+          ),
+        ),
+      ],
       data: (List<TrackedMediaItem> allLibraryItems) {
         if (allLibraryItems.isEmpty) {
-          return AfterglowEmptyStateCard(
-            illustration: AfterglowIllustrationKind.personalLibrary,
-            title: 'Your personal library starts here',
-            message:
-                'Rate films from 0.5 to 5 stars, mark favourites, track series progress, '
-                'and record viewings locally—with no account required.',
-            primaryActionLabel: 'Browse Home',
-            primaryActionIcon: Icons.home_rounded,
-            onPrimaryAction: () => context.go('/'),
-            secondaryActionLabel: 'Search Titles',
-            onSecondaryAction: () => context.go('/search'),
-          );
+          final bool hasPreservedLogs = counts.watchLogs > 0;
+          return <Widget>[
+            SliverPadding(
+              padding: EdgeInsets.fromLTRB(gutter, 0, gutter, bottomClearance),
+              sliver: SliverToBoxAdapter(
+                child: hasPreservedLogs
+                    ? AfterglowEmptyStateCard(
+                        illustration: AfterglowIllustrationKind.personalLibrary,
+                        title: 'No titles in your active Collection',
+                        message:
+                            'Your ${counts.watchLogs} viewing ${counts.watchLogs == 1 ? 'log is' : 'logs are'} '
+                            'still preserved in Viewing Logs—add titles back anytime.',
+                        primaryActionLabel: 'Open Viewing Logs',
+                        primaryActionIcon: Icons.history_rounded,
+                        onPrimaryAction: () => setState(
+                          () => _section = LibrarySectionTab.viewingLogs,
+                        ),
+                        secondaryActionLabel: 'Browse Home',
+                        onSecondaryAction: () => context.go('/'),
+                      )
+                    : AfterglowEmptyStateCard(
+                        illustration: AfterglowIllustrationKind.personalLibrary,
+                        title: 'Your personal library starts here',
+                        message:
+                            'Rate films from 0.5 to 5 stars, mark favourites, track series progress, '
+                            'and record viewings locally—with no account required.',
+                        primaryActionLabel: 'Browse Home',
+                        primaryActionIcon: Icons.home_rounded,
+                        onPrimaryAction: () => context.go('/'),
+                        secondaryActionLabel: 'Search Titles',
+                        onSecondaryAction: () => context.go('/search'),
+                      ),
+              ),
+            ),
+          ];
         }
 
         final List<TrackedMediaItem> filtered = _sortLibraryItems(
@@ -315,297 +374,451 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
           trackingActionsProvider,
         );
 
-        return Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: <Widget>[
-            // Status Filters
-            SingleChildScrollView(
-              scrollDirection: Axis.horizontal,
-              child: Row(
-                children: <Widget>[
-                  for (int i = 0; i < _statusFilters.length; i++) ...<Widget>[
-                    AfterglowFilterChip(
-                      label: _statusFilters[i],
-                      selected: _statusFilter == _statusFilters[i],
-                      onSelected: (_) =>
-                          setState(() => _statusFilter = _statusFilters[i]),
-                    ),
-                    if (i < _statusFilters.length - 1)
-                      const SizedBox(width: AfterglowSpacing.xs),
-                  ],
-                ],
-              ),
-            ),
-            const SizedBox(height: AfterglowSpacing.xs),
-
-            // Medium Filter Strip (fits cleanly without clipping)
-            SingleChildScrollView(
-              scrollDirection: Axis.horizontal,
-              child: Row(
-                children: <Widget>[
-                  for (int i = 0; i < _mediumFilters.length; i++) ...<Widget>[
-                    AfterglowFilterChip(
-                      label: _mediumFilters[i],
-                      selected: _mediumFilter == _mediumFilters[i],
-                      onSelected: (_) =>
-                          setState(() => _mediumFilter = _mediumFilters[i]),
-                    ),
-                    if (i < _mediumFilters.length - 1) const SizedBox(width: 6),
-                  ],
-                ],
-              ),
-            ),
-
-            const SizedBox(height: AfterglowSpacing.sm),
-
-            // Editorial Count + Unclipped Sort Trigger
-            Row(
+        final Widget filterControlsSliver = SliverPadding(
+          padding: EdgeInsets.symmetric(horizontal: gutter),
+          sliver: SliverToBoxAdapter(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
               children: <Widget>[
-                Expanded(
-                  child: Text(
-                    '${filtered.length} ${filtered.length == 1 ? 'title' : 'titles'}',
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: context.afterglowType.sectionTitle.copyWith(
-                      fontSize: 17,
-                    ),
+                // Status Filters
+                SingleChildScrollView(
+                  scrollDirection: Axis.horizontal,
+                  child: Row(
+                    children: <Widget>[
+                      for (
+                        int i = 0;
+                        i < _statusFilters.length;
+                        i++
+                      ) ...<Widget>[
+                        AfterglowFilterChip(
+                          label: _statusFilters[i],
+                          selected: _statusFilter == _statusFilters[i],
+                          onSelected: (_) =>
+                              setState(() => _statusFilter = _statusFilters[i]),
+                        ),
+                        if (i < _statusFilters.length - 1)
+                          const SizedBox(width: AfterglowSpacing.xs),
+                      ],
+                    ],
                   ),
                 ),
-                const SizedBox(width: AfterglowSpacing.xs),
-                AfterglowFilterChip(
-                  label: 'Sort: ${_sortOrder.label}',
-                  selected: false,
-                  onSelected: (_) => _openSortSheet(context),
+                const SizedBox(height: AfterglowSpacing.xs),
+                // Medium + Anime Filter Strip (M-4)
+                SingleChildScrollView(
+                  scrollDirection: Axis.horizontal,
+                  child: Row(
+                    children: <Widget>[
+                      for (
+                        int i = 0;
+                        i < _mediumFilters.length;
+                        i++
+                      ) ...<Widget>[
+                        AfterglowFilterChip(
+                          label: _mediumFilters[i],
+                          selected: _mediumFilter == _mediumFilters[i],
+                          onSelected: (_) =>
+                              setState(() => _mediumFilter = _mediumFilters[i]),
+                        ),
+                        if (i < _mediumFilters.length - 1)
+                          const SizedBox(width: 6),
+                      ],
+                    ],
+                  ),
                 ),
+                const SizedBox(height: AfterglowSpacing.sm),
+                // Editorial Count + Unclipped Sort Trigger
+                Row(
+                  children: <Widget>[
+                    Expanded(
+                      child: Text(
+                        '${filtered.length} ${filtered.length == 1 ? 'title' : 'titles'}',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: context.afterglowType.sectionTitle.copyWith(
+                          fontSize: 17,
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: AfterglowSpacing.xs),
+                    AfterglowFilterChip(
+                      label: 'Sort: ${_sortOrder.label}',
+                      selected: false,
+                      onSelected: (_) => _openSortSheet(context),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: AfterglowSpacing.sm),
               ],
             ),
+          ),
+        );
 
-            const SizedBox(height: AfterglowSpacing.sm),
+        if (filtered.isEmpty) {
+          return <Widget>[
+            filterControlsSliver,
+            SliverPadding(
+              padding: EdgeInsets.fromLTRB(gutter, 0, gutter, bottomClearance),
+              sliver: SliverToBoxAdapter(
+                child: AfterglowEmptyStateCard(
+                  illustration: AfterglowIllustrationKind.calmNotice,
+                  title: 'No matching titles in your Library',
+                  message:
+                      'Try clearing the "$_statusFilter" or "$_mediumFilter" filter.',
+                  primaryActionLabel: 'Reset Filters',
+                  onPrimaryAction: () => setState(() {
+                    _statusFilter = 'All';
+                    _mediumFilter = 'All Media';
+                  }),
+                ),
+              ),
+            ),
+          ];
+        }
 
-            if (filtered.isEmpty)
-              AfterglowEmptyStateCard(
-                illustration: AfterglowIllustrationKind.calmNotice,
-                title: 'No matching titles in your Library',
-                message:
-                    'Clear active status or medium filters to view all ${allLibraryItems.length} tracked titles.',
-                primaryActionLabel: 'Reset Filters',
-                onPrimaryAction: () => setState(() {
-                  _statusFilter = 'All';
-                  _mediumFilter = 'All Media';
-                }),
-              )
-            else if (_layout == LibraryCollectionLayout.posterGrid)
-              _LibraryPosterGrid(
-                items: filtered,
-                preferOriginal: preferOriginal,
-                onOpenDetails: (TrackedMediaItem item) =>
-                    context.push('/work/${item.work.id}'),
-                onQuickActions: (TrackedMediaItem item) =>
-                    showAfterglowQuickActionSheet(
+        if (_layout == LibraryCollectionLayout.posterGrid) {
+          final double textScale =
+              MediaQuery.textScalerOf(context).scale(14.0) / 14.0;
+          final int cols = contentWidth >= 860
+              ? 4
+              : (contentWidth >= 560 ? 3 : (textScale > 1.65 ? 1 : 2));
+          final int rowCount = (filtered.length + cols - 1) ~/ cols;
+
+          return <Widget>[
+            filterControlsSliver,
+            SliverPadding(
+              padding: EdgeInsets.fromLTRB(gutter, 0, gutter, bottomClearance),
+              sliver: SliverList.separated(
+                itemCount: rowCount,
+                separatorBuilder: (_, _) => const SizedBox(
+                  height: AfterglowSpacing.posterGridGapVertical,
+                ),
+                itemBuilder: (BuildContext context, int rowIndex) {
+                  return _LibraryPosterGridRow(
+                    items: filtered,
+                    rowIndex: rowIndex,
+                    cols: cols,
+                    preferOriginal: preferOriginal,
+                    actions: actions,
+                    onOpenDetails: (TrackedMediaItem item) =>
+                        context.push('/work/${item.work.id}'),
+                    onQuickActions: (TrackedMediaItem item) =>
+                        showAfterglowQuickActionSheet(
+                          context,
+                          workId: item.work.id,
+                        ),
+                  );
+                },
+              ),
+            ),
+          ];
+        }
+
+        // Detailed List Layout (lazy sliver above 30 items, grouped surface card otherwise)
+        if (filtered.length <= 30) {
+          return <Widget>[
+            filterControlsSliver,
+            SliverPadding(
+              padding: EdgeInsets.fromLTRB(gutter, 0, gutter, bottomClearance),
+              sliver: SliverToBoxAdapter(
+                child: AfterglowSurfaceCard(
+                  padding: EdgeInsets.zero,
+                  child: Column(
+                    children: <Widget>[
+                      for (int i = 0; i < filtered.length; i++) ...<Widget>[
+                        _LibraryDetailedListRow(
+                          item: filtered[i],
+                          preferOriginal: preferOriginal,
+                          onOpenDetails: () =>
+                              context.push('/work/${filtered[i].work.id}'),
+                          onLogViewing: () => showAfterglowWatchLogSheet(
+                            context,
+                            item: filtered[i],
+                          ),
+                          onQuickActions: () => showAfterglowQuickActionSheet(
+                            context,
+                            workId: filtered[i].work.id,
+                          ),
+                        ),
+                        if (i < filtered.length - 1)
+                          Divider(
+                            height: 1,
+                            thickness: 1,
+                            indent: 84,
+                            endIndent: 14,
+                            color: context.afterglowColors.borderHairline,
+                          ),
+                      ],
+                    ],
+                  ),
+                ),
+              ),
+            ),
+          ];
+        }
+
+        return <Widget>[
+          filterControlsSliver,
+          SliverPadding(
+            padding: EdgeInsets.fromLTRB(gutter, 0, gutter, bottomClearance),
+            sliver: SliverList.separated(
+              itemCount: filtered.length,
+              separatorBuilder: (_, _) =>
+                  const SizedBox(height: AfterglowSpacing.xs),
+              itemBuilder: (BuildContext context, int index) {
+                final TrackedMediaItem item = filtered[index];
+                return AfterglowSurfaceCard(
+                  padding: EdgeInsets.zero,
+                  child: _LibraryDetailedListRow(
+                    item: item,
+                    preferOriginal: preferOriginal,
+                    onOpenDetails: () => context.push('/work/${item.work.id}'),
+                    onLogViewing: () =>
+                        showAfterglowWatchLogSheet(context, item: item),
+                    onQuickActions: () => showAfterglowQuickActionSheet(
                       context,
                       workId: item.work.id,
                     ),
-                onToggleWatchlist: (TrackedMediaItem item) =>
-                    actions.toggleWatchlist(item.work),
-              )
-            else
-              AfterglowSurfaceCard(
-                padding: EdgeInsets.zero,
-                child: Column(
-                  children: <Widget>[
-                    for (int i = 0; i < filtered.length; i++) ...<Widget>[
-                      _LibraryDetailedListRow(
-                        item: filtered[i],
-                        preferOriginal: preferOriginal,
-                        onOpenDetails: () =>
-                            context.push('/work/${filtered[i].work.id}'),
-                        onLogViewing: () => showAfterglowWatchLogSheet(
-                          context,
-                          item: filtered[i],
-                        ),
-                        onQuickActions: () => showAfterglowQuickActionSheet(
-                          context,
-                          workId: filtered[i].work.id,
-                        ),
-                      ),
-                      if (i < filtered.length - 1)
-                        Divider(
-                          height: 1,
-                          thickness: 1,
-                          indent: 84,
-                          endIndent: 14,
-                          color: context.afterglowColors.borderHairline,
-                        ),
-                    ],
-                  ],
-                ),
-              ),
-          ],
-        );
+                  ),
+                );
+              },
+            ),
+          ),
+        ];
       },
     );
   }
 
-  Widget _buildViewingLogsBody(
+  List<Widget> _buildViewingLogsSlivers(
     BuildContext context, {
     required AsyncValue<List<WatchDiaryItem>> diaryAsync,
     required bool preferOriginal,
+    required double gutter,
+    required double bottomClearance,
   }) {
-    final TrackingActionsController actions = ref.read(trackingActionsProvider);
-    final AsyncValue<List<TrackedMediaItem>> catalogueAsync = ref.watch(
-      trackedCatalogueProvider,
-    );
-
     return diaryAsync.when(
-      loading: () => const AfterglowShimmerBlock(height: 160, borderRadius: 18),
-      error: (Object error, _) => AfterglowEmptyStateCard(
-        illustration: AfterglowIllustrationKind.calmNotice,
-        title: 'Could not read viewing logs',
-        message: error is StorageFailure
-            ? error.userMessage
-            : 'Unable to open your viewing diary right now.',
-        primaryActionLabel: 'Retry',
-        onPrimaryAction: () => ref.invalidate(trackedCatalogueProvider),
-      ),
+      loading: () => <Widget>[
+        SliverPadding(
+          padding: EdgeInsets.fromLTRB(gutter, 0, gutter, bottomClearance),
+          sliver: const SliverToBoxAdapter(
+            child: AfterglowShimmerBlock(height: 180, borderRadius: 18),
+          ),
+        ),
+      ],
+      error: (Object error, _) => <Widget>[
+        SliverPadding(
+          padding: EdgeInsets.fromLTRB(gutter, 0, gutter, bottomClearance),
+          sliver: SliverToBoxAdapter(
+            child: AfterglowEmptyStateCard(
+              illustration: AfterglowIllustrationKind.calmNotice,
+              title: 'Could not load your Viewing Logs',
+              message: error is StorageFailure
+                  ? error.userMessage
+                  : 'Your local viewing diary could not be read.',
+              primaryActionLabel: 'Retry',
+              onPrimaryAction: () => ref.invalidate(watchDiaryItemsProvider),
+            ),
+          ),
+        ),
+      ],
       data: (List<WatchDiaryItem> logs) {
         if (logs.isEmpty) {
-          return AfterglowEmptyStateCard(
-            illustration: AfterglowIllustrationKind.viewingDiary,
-            title: 'No viewing logs recorded yet',
-            message:
-                'Log films and series as you watch them—whether today, a specific month, '
-                'a year you remember, or sometime in the past.',
-            primaryActionLabel: 'Find a Title to Log',
-            primaryActionIcon: Icons.search_rounded,
-            onPrimaryAction: () => context.go('/search'),
+          return <Widget>[
+            SliverPadding(
+              padding: EdgeInsets.fromLTRB(gutter, 0, gutter, bottomClearance),
+              sliver: SliverToBoxAdapter(
+                child: AfterglowEmptyStateCard(
+                  illustration: AfterglowIllustrationKind.viewingDiary,
+                  title: 'No viewings recorded yet',
+                  message:
+                      'Log movies and rewatches with an exact day, month & year, '
+                      'year only, or watched in the past—never inventing dates.',
+                  primaryActionLabel: 'Find a Title to Log',
+                  primaryActionIcon: Icons.search_rounded,
+                  onPrimaryAction: () => context.go('/search'),
+                ),
+              ),
+            ),
+          ];
+        }
+
+        final TrackingActionsController actions = ref.read(
+          trackingActionsProvider,
+        );
+
+        Future<void> handleEditDiaryItem(WatchDiaryItem diaryItem) async {
+          final TrackedMediaItem? parentItem = await ref.read(
+            trackedItemByIdProvider(diaryItem.work.id).future,
+          );
+          if (!context.mounted || parentItem == null) {
+            return;
+          }
+          await showAfterglowWatchLogSheet(
+            context,
+            item: parentItem,
+            existingLog: diaryItem.resolvedLog,
           );
         }
 
-        final Map<String, TrackedMediaItem> itemByWorkId =
-            <String, TrackedMediaItem>{
-              for (final TrackedMediaItem t
-                  in catalogueAsync.asData?.value ?? const <TrackedMediaItem>[])
-                t.work.id: t,
-            };
-
-        return Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: <Widget>[
-            AfterglowSectionHeader(
-              title: 'Viewing diary (${logs.length})',
-              subtitle: 'Chronological watches and rewatches with honest dates',
+        final Widget headerSliver = SliverPadding(
+          padding: EdgeInsets.symmetric(horizontal: gutter),
+          sliver: SliverToBoxAdapter(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: <Widget>[
+                AfterglowSectionHeader(
+                  title: 'Viewing diary (${logs.length})',
+                  subtitle:
+                      'Chronological watches and rewatches with honest dates',
+                ),
+                const SizedBox(height: AfterglowSpacing.sm),
+              ],
             ),
-            const SizedBox(height: AfterglowSpacing.sm),
-            AfterglowSurfaceCard(
-              padding: EdgeInsets.zero,
-              child: Column(
-                children: <Widget>[
-                  for (int i = 0; i < logs.length; i++) ...<Widget>[
-                    _ViewingDiaryRow(
-                      diaryItem: logs[i],
-                      preferOriginal: preferOriginal,
-                      onOpenWork: () =>
-                          context.push('/work/${logs[i].work.id}'),
-                      onEdit: () {
-                        final TrackedMediaItem? parentItem =
-                            itemByWorkId[logs[i].work.id];
-                        if (parentItem != null) {
-                          showAfterglowWatchLogSheet(
-                            context,
-                            item: parentItem,
-                            existingLog: logs[i].resolvedLog,
-                          );
-                        }
-                      },
-                      onDelete: () => actions.deleteViewingLogWithUndo(
-                        work: logs[i].work,
-                        logId: logs[i].resolvedLog.log.id,
-                      ),
-                    ),
-                    if (i < logs.length - 1)
-                      Divider(
-                        height: 1,
-                        thickness: 1,
-                        indent: 80,
-                        endIndent: 14,
-                        color: context.afterglowColors.borderHairline,
-                      ),
-                  ],
-                ],
+          ),
+        );
+
+        if (logs.length <= 40) {
+          return <Widget>[
+            headerSliver,
+            SliverPadding(
+              padding: EdgeInsets.fromLTRB(gutter, 0, gutter, bottomClearance),
+              sliver: SliverToBoxAdapter(
+                child: AfterglowSurfaceCard(
+                  padding: EdgeInsets.zero,
+                  child: Column(
+                    children: <Widget>[
+                      for (int i = 0; i < logs.length; i++) ...<Widget>[
+                        _ViewingDiaryRow(
+                          diaryItem: logs[i],
+                          preferOriginal: preferOriginal,
+                          onOpenWork: () =>
+                              context.push('/work/${logs[i].work.id}'),
+                          onEdit: () => handleEditDiaryItem(logs[i]),
+                          onDelete: () => actions.deleteViewingLogWithUndo(
+                            work: logs[i].work,
+                            logId: logs[i].resolvedLog.log.id,
+                          ),
+                        ),
+                        if (i < logs.length - 1)
+                          Divider(
+                            height: 1,
+                            thickness: 1,
+                            indent: 80,
+                            endIndent: 14,
+                            color: context.afterglowColors.borderHairline,
+                          ),
+                      ],
+                    ],
+                  ),
+                ),
               ),
             ),
-          ],
-        );
+          ];
+        }
+
+        return <Widget>[
+          headerSliver,
+          SliverPadding(
+            padding: EdgeInsets.fromLTRB(gutter, 0, gutter, bottomClearance),
+            sliver: SliverList.separated(
+              itemCount: logs.length,
+              separatorBuilder: (_, _) =>
+                  const SizedBox(height: AfterglowSpacing.xs),
+              itemBuilder: (BuildContext context, int index) {
+                final WatchDiaryItem diaryItem = logs[index];
+                return AfterglowSurfaceCard(
+                  padding: EdgeInsets.zero,
+                  child: _ViewingDiaryRow(
+                    diaryItem: diaryItem,
+                    preferOriginal: preferOriginal,
+                    onOpenWork: () =>
+                        context.push('/work/${diaryItem.work.id}'),
+                    onEdit: () => handleEditDiaryItem(diaryItem),
+                    onDelete: () => actions.deleteViewingLogWithUndo(
+                      work: diaryItem.work,
+                      logId: diaryItem.resolvedLog.log.id,
+                    ),
+                  ),
+                );
+              },
+            ),
+          ),
+        ];
       },
     );
   }
 }
 
-class _LibraryPosterGrid extends StatelessWidget {
-  const _LibraryPosterGrid({
+class _LibraryPosterGridRow extends StatelessWidget {
+  const _LibraryPosterGridRow({
     required this.items,
+    required this.rowIndex,
+    required this.cols,
     required this.preferOriginal,
+    required this.actions,
     required this.onOpenDetails,
     required this.onQuickActions,
-    required this.onToggleWatchlist,
   });
 
   final List<TrackedMediaItem> items;
+  final int rowIndex;
+  final int cols;
   final bool preferOriginal;
+  final TrackingActionsController actions;
   final ValueChanged<TrackedMediaItem> onOpenDetails;
   final ValueChanged<TrackedMediaItem> onQuickActions;
-  final ValueChanged<TrackedMediaItem> onToggleWatchlist;
 
   @override
   Widget build(BuildContext context) {
-    return LayoutBuilder(
-      builder: (BuildContext context, BoxConstraints constraints) {
-        final double textScale =
-            MediaQuery.textScalerOf(context).scale(14.0) / 14.0;
-        final int cols = constraints.maxWidth >= 860
-            ? 4
-            : (constraints.maxWidth >= 560 ? 3 : (textScale > 1.65 ? 1 : 2));
-        const double gap = AfterglowSpacing.posterGridGapHorizontal;
-        final double cardWidth =
-            (constraints.maxWidth - (cols - 1) * gap) / cols;
+    const double gap = AfterglowSpacing.posterGridGapHorizontal;
+    final int start = rowIndex * cols;
 
-        return Wrap(
-          spacing: gap,
-          runSpacing: AfterglowSpacing.posterGridGapVertical,
-          children: <Widget>[
-            for (final TrackedMediaItem item in items)
-              SizedBox(
-                width: cardWidth,
-                child: PosterCard(
-                  title: item.work.primaryTitle(
-                    preferOriginalTitles: preferOriginal,
-                  ),
-                  year: item.work.releaseYear,
-                  mediumLabel: item.work.mediumBadgeLabel,
-                  // In Personal Library, show only the viewer's own personal
-                  // rating so unrated library titles are immediately obvious!
-                  rating: item.personalRating?.stars,
-                  isPersonalRating: item.personalRating != null,
-                  isFavourite: item.isFavourite,
-                  watchCount: item.watchCount,
-                  assetPath: item.work.isBundledPoster
-                      ? item.work.posterPath
-                      : null,
-                  tmdbPosterPath: !item.work.isBundledPoster
-                      ? item.work.posterPath
-                      : null,
-                  heroTag: 'work_poster_${item.work.id}',
-                  statusMarker: MediaArtworkHelper.markerForItem(item),
-                  onTap: () => onOpenDetails(item),
-                  onLongPress: () => onQuickActions(item),
-                  onBookmarkTap: item.isOnWatchlist
-                      ? () => onToggleWatchlist(item)
-                      : () => onQuickActions(item),
-                ),
-              ),
-          ],
-        );
-      },
+    return Row(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: <Widget>[
+        for (int c = 0; c < cols; c++) ...<Widget>[
+          Expanded(
+            child: start + c < items.length
+                ? Builder(
+                    builder: (BuildContext context) {
+                      final TrackedMediaItem item = items[start + c];
+                      return PosterCard(
+                        title: item.work.primaryTitle(
+                          preferOriginalTitles: preferOriginal,
+                        ),
+                        year: item.work.releaseYear,
+                        mediumLabel: item.work.mediumBadgeLabel,
+                        // In Personal Library, show only the viewer's own
+                        // personal rating so unrated library titles are clear.
+                        rating: item.personalRating?.stars,
+                        isPersonalRating: item.personalRating != null,
+                        isFavourite: item.isFavourite,
+                        watchCount: item.watchCount,
+                        assetPath: item.work.isBundledPoster
+                            ? item.work.posterPath
+                            : null,
+                        tmdbPosterPath: !item.work.isBundledPoster
+                            ? item.work.posterPath
+                            : null,
+                        heroTag: 'work_poster_${item.work.id}',
+                        statusMarker: MediaArtworkHelper.markerForItem(item),
+                        bookmarkSemanticLabel:
+                            MediaArtworkHelper.cornerActionLabelForItem(item),
+                        onTap: () => onOpenDetails(item),
+                        onLongPress: () => onQuickActions(item),
+                        onBookmarkTap: () =>
+                            MediaArtworkHelper.triggerCornerAction(
+                              context,
+                              item: item,
+                              actions: actions,
+                            ),
+                      );
+                    },
+                  )
+                : const SizedBox.shrink(),
+          ),
+          if (c < cols - 1) const SizedBox(width: gap),
+        ],
+      ],
     );
   }
 }

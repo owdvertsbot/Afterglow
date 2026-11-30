@@ -22,6 +22,35 @@ enum MediaType {
   }
 }
 
+/// Shared media-format & anime filter used consistently across Home, Search,
+/// Watchlist, and Personal Library (`M-4`).
+///
+/// - [movies] matches all feature films (`mediaType == movie`, including anime
+///   films such as *Spirited Away*).
+/// - [series] matches all episodic series (`mediaType == tv`, including anime
+///   series such as *Frieren*).
+/// - [anime] matches all anime works (`work.isAnime`, across both films and
+///   series).
+enum MediaCategoryFilter {
+  all('All'),
+  movies('Movies'),
+  series('Series'),
+  anime('Anime');
+
+  const MediaCategoryFilter(this.label);
+
+  final String label;
+
+  bool matches(MediaWork work) {
+    return switch (this) {
+      MediaCategoryFilter.all => true,
+      MediaCategoryFilter.movies => work.mediaType == MediaType.movie,
+      MediaCategoryFilter.series => work.mediaType == MediaType.tv,
+      MediaCategoryFilter.anime => work.isAnime,
+    };
+  }
+}
+
 /// Canonical film, television series, or anime work cached locally in
 /// `media_works` (`DATABASE_DESIGN.md` §3.1).
 final class MediaWork {

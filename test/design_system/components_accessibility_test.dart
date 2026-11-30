@@ -144,7 +144,9 @@ void main() {
 
         // 1. Compact Android phone (393x852 -> Floating Stadium Pill Dock)
         setLogicalViewport(const Size(393, 852));
-        await tester.pumpWidget(const ProviderScope(child: AfterglowApp()));
+        await tester.pumpWidget(
+          const ProviderScope(child: AfterglowShowcaseApp()),
+        );
         await tester.pump();
 
         Scaffold outerScaffold = tester.widget<Scaffold>(

@@ -7,8 +7,8 @@
 
 ## 1. Current Project Phase & Execution Gate
 
-- **Current State:** **Milestone 1 Complete (`2026-11-29`).** Foundational Flutter scaffold, provisionally approved *Ultraviolet Cinema* (*Night Premiere* `#0A0A0E` Dark & *Daylight Iris* `#F6F6FA` Light) 90/10 semantic tokens, custom `AfterglowEclipseMark`, unobstructed integrated `16:9` Hero Spotlight + portrait `2:3` collection posters, locked 4-tab navigation (`Home`, `Search`, `Watchlist`, `Library`) + top-right `Profile` avatar, automated WCAG/accessibility/`200%` text-scale/Golden tests, and debug Android APK build verified.
-- **Strict Gate:** Do **NOT** implement **Milestone 2** features, add Milestone 2+ packages (`drift`, `go_router`, `supabase_flutter`), initialise Supabase, or create cloud resources until the Product Owner gives **explicit approval** to start **Milestone 2**.
+- **Current State:** **Milestone 2 Complete (`2026-11-29`).** Local-first SQLite tracking foundation (`Drift` `schemaVersion = 2`: `media_works`, `user_media_entries`, `watch_logs`, `user_preferences` with `account_user_id IS NULL` partial unique indexes and strict `CHECK` constraints), `GoRouter` 4-tab shell (`Home`, `Search`, `Watchlist`, `Library`) + top-right `Profile` avatar, persistent **Watchlist** (runtime/recent/year/title sort + swipe-left `5s Undo`), **Personal Library** (collection grid/list + chronological viewing diary), **`0.5–5.0★` `HalfStarScrubber`** (`1..10` integer steps), **Multiple Viewing Logs & Rewatches** across all 4 non-fabricated historical date precisions (`exact_day`, `year_month`, `year_only`, `unknown_past`), automated SQLite restart/migration/accessibility/`200%` text-scale/Retina Golden tests, and debug Android APK + Web compilation verified.
+- **Strict Gate:** Do **NOT** implement **Milestone 3** features (live TMDB `catalogue-gateway` Edge Function, `supabase_flutter`, or remote cast/crew discovery), initialise Supabase, or create cloud resources until the Product Owner gives **explicit approval** to start **Milestone 3**.
 
 ---
 

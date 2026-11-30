@@ -1,8 +1,11 @@
 export 'components/adaptive_scaffold.dart';
 export 'components/afterglow_brand_mark.dart';
 export 'components/afterglow_buttons.dart';
+export 'components/afterglow_empty_state.dart';
 export 'components/afterglow_image.dart';
 export 'components/afterglow_surface_card.dart';
+export 'components/afterglow_undo_bar.dart';
+export 'components/half_star_scrubber.dart';
 export 'components/poster_card.dart';
 export 'theme/afterglow_theme.dart';
 export 'tokens/afterglow_colors.dart';

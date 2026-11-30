@@ -1,3 +1,4 @@
+import 'package:flutter/rendering.dart' show CustomSemanticsAction;
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -9,7 +10,14 @@ import 'afterglow_image.dart';
 import 'afterglow_surface_card.dart';
 
 /// Optional status marker on a [PosterCard].
-enum PosterStatusMarker { none, watchlisted, watched }
+enum PosterStatusMarker {
+  none,
+  watchlisted,
+  watching,
+  watched,
+  paused,
+  dropped,
+}
 
 /// Visual presentation mode for [PosterCard].
 enum PosterCardStyle {
@@ -34,6 +42,9 @@ class PosterCard extends StatefulWidget {
     this.year,
     this.mediumLabel,
     this.rating,
+    this.isPersonalRating = false,
+    this.isFavourite = false,
+    this.watchCount = 0,
     this.assetPath,
     this.imageProvider,
     this.tmdbPosterPath,
@@ -51,6 +62,9 @@ class PosterCard extends StatefulWidget {
   final int? year;
   final String? mediumLabel;
   final double? rating;
+  final bool isPersonalRating;
+  final bool isFavourite;
+  final int watchCount;
   final String? assetPath;
   final ImageProvider<Object>? imageProvider;
   final String? tmdbPosterPath;
@@ -72,7 +86,10 @@ class _PosterCardState extends State<PosterCard> {
   bool _focused = false;
   bool _hovered = false;
 
-  bool get _interactive => widget.onTap != null || widget.onLongPress != null;
+  bool get _interactive =>
+      widget.onTap != null ||
+      widget.onLongPress != null ||
+      widget.onBookmarkTap != null;
 
   String _buildSemanticSummary() {
     final List<String> parts = <String>[widget.title];
@@ -83,15 +100,28 @@ class _PosterCardState extends State<PosterCard> {
       parts.add(widget.mediumLabel!);
     }
     if (widget.rating != null) {
-      parts.add('Rated ${widget.rating!.toStringAsFixed(1)} stars');
+      final String prefix = widget.isPersonalRating ? 'Your rating' : 'Rated';
+      parts.add('$prefix ${widget.rating!.toStringAsFixed(1)} stars');
     }
     switch (widget.statusMarker) {
       case PosterStatusMarker.watchlisted:
         parts.add('On watchlist');
+      case PosterStatusMarker.watching:
+        parts.add('Watching');
       case PosterStatusMarker.watched:
         parts.add('Watched');
+      case PosterStatusMarker.paused:
+        parts.add('Paused');
+      case PosterStatusMarker.dropped:
+        parts.add('Dropped');
       case PosterStatusMarker.none:
         break;
+    }
+    if (widget.isFavourite) {
+      parts.add('Favourite');
+    }
+    if (widget.watchCount > 1) {
+      parts.add('Watched ${widget.watchCount} times');
     }
     return parts.join(', ');
   }
@@ -148,6 +178,7 @@ class _PosterCardState extends State<PosterCard> {
       if (widget.year != null) '${widget.year}',
       if (widget.mediumLabel != null && widget.mediumLabel!.isNotEmpty)
         widget.mediumLabel!,
+      if (widget.watchCount > 1) '${widget.watchCount}×',
     ].join(' • ');
 
     final Widget cardVisual = widget.style == PosterCardStyle.fullBleedScrim
@@ -166,6 +197,8 @@ class _PosterCardState extends State<PosterCard> {
             title: widget.title,
             metadataLine: metadataLine,
             rating: widget.rating,
+            isPersonalRating: widget.isPersonalRating,
+            isFavourite: widget.isFavourite,
             statusMarker: widget.statusMarker,
             showCaption: widget.showCaption,
             borderRadius: cardRadius,
@@ -174,12 +207,26 @@ class _PosterCardState extends State<PosterCard> {
             onBookmarkTap: widget.onBookmarkTap,
           );
 
+    final Map<CustomSemanticsAction, VoidCallback> customActions =
+        <CustomSemanticsAction, VoidCallback>{
+          if (widget.onBookmarkTap != null)
+            CustomSemanticsAction(
+              label: widget.statusMarker == PosterStatusMarker.watchlisted
+                  ? 'Remove from Watchlist'
+                  : 'Save to Watchlist',
+            ): widget.onBookmarkTap!,
+          if (widget.onLongPress != null)
+            const CustomSemanticsAction(label: 'Quick tracking actions'):
+                _handleLongPress,
+        };
+
     return Semantics(
       container: true,
       button: _interactive,
       enabled: _interactive,
       label: _buildSemanticSummary(),
       onLongPressHint: widget.onLongPress != null ? 'Open quick actions' : null,
+      customSemanticsActions: customActions.isEmpty ? null : customActions,
       excludeSemantics: true,
       child: FocusableActionDetector(
         enabled: _interactive,
@@ -256,6 +303,8 @@ class _IntegratedFooterBody extends StatelessWidget {
     required this.title,
     required this.metadataLine,
     required this.rating,
+    required this.isPersonalRating,
+    required this.isFavourite,
     required this.statusMarker,
     required this.showCaption,
     required this.borderRadius,
@@ -268,6 +317,8 @@ class _IntegratedFooterBody extends StatelessWidget {
   final String title;
   final String metadataLine;
   final double? rating;
+  final bool isPersonalRating;
+  final bool isFavourite;
   final PosterStatusMarker statusMarker;
   final bool showCaption;
   final double borderRadius;
@@ -279,10 +330,44 @@ class _IntegratedFooterBody extends StatelessWidget {
   Widget build(BuildContext context) {
     final bool isWatchlisted = statusMarker == PosterStatusMarker.watchlisted;
     final bool isWatched = statusMarker == PosterStatusMarker.watched;
+    final bool isWatching = statusMarker == PosterStatusMarker.watching;
+    final bool isPaused = statusMarker == PosterStatusMarker.paused;
+    final bool isDropped = statusMarker == PosterStatusMarker.dropped;
+    final bool hasFilledBadge = isWatched || isWatchlisted;
     final bool showActionPill =
         onBookmarkTap != null || statusMarker != PosterStatusMarker.none;
     final double twoLineTitleMinHeight = MediaQuery.textScalerOf(context)
         .scale(38);
+
+    final Color pillBg = isWatched
+        ? colors.statusCompleted
+        : isWatchlisted
+        ? colors.spotlightPill
+        : isWatching
+        ? colors.accentSoftTint
+        : colors.surfaceSubtle;
+
+    final IconData pillIcon = isWatched
+        ? Icons.check_rounded
+        : isWatchlisted
+        ? Icons.bookmark_rounded
+        : isWatching
+        ? Icons.play_arrow_rounded
+        : isPaused
+        ? Icons.pause_rounded
+        : isDropped
+        ? Icons.close_rounded
+        : Icons.bookmark_border_rounded;
+
+    final Color pillFg = isWatched
+        ? const Color(0xFF062015)
+        : isWatchlisted
+        ? colors.spotlightOnPill
+        : isWatching
+        ? colors.accentHighlight
+        : isPaused
+        ? colors.statusWarning
+        : colors.textSecondary;
 
     return DecoratedBox(
       decoration: BoxDecoration(
@@ -344,15 +429,14 @@ class _IntegratedFooterBody extends StatelessWidget {
                               padding: const EdgeInsets.only(top: 1),
                               child: DecoratedBox(
                                 decoration: BoxDecoration(
-                                  color: isWatched
-                                      ? colors.statusCompleted
-                                      : isWatchlisted
-                                      ? colors.spotlightPill
-                                      : colors.surfaceSubtle,
+                                  color: pillBg,
                                   borderRadius: BorderRadius.circular(10),
-                                  border: !isWatched && !isWatchlisted
+                                  border: !hasFilledBadge
                                       ? Border.all(
-                                          color: colors.borderHairline,
+                                          color: isWatching
+                                              ? colors.accentHighlight
+                                                    .withValues(alpha: 0.40)
+                                              : colors.borderHairline,
                                           width: AfterglowSpacing.hairlineWidth,
                                         )
                                       : null,
@@ -361,17 +445,9 @@ class _IntegratedFooterBody extends StatelessWidget {
                                   width: 32,
                                   height: 32,
                                   child: Icon(
-                                    isWatched
-                                        ? Icons.check_rounded
-                                        : isWatchlisted
-                                        ? Icons.bookmark_rounded
-                                        : Icons.bookmark_border_rounded,
+                                    pillIcon,
                                     size: 16,
-                                    color: isWatched
-                                        ? const Color(0xFF062015)
-                                        : isWatchlisted
-                                        ? colors.spotlightOnPill
-                                        : colors.textSecondary,
+                                    color: pillFg,
                                   ),
                                 ),
                               ),
@@ -380,7 +456,9 @@ class _IntegratedFooterBody extends StatelessWidget {
                         ],
                       ],
                     ),
-                    if (metadataLine.isNotEmpty || rating != null) ...<Widget>[
+                    if (metadataLine.isNotEmpty ||
+                        rating != null ||
+                        isFavourite) ...<Widget>[
                       const SizedBox(height: 6),
                       Row(
                         children: <Widget>[
@@ -394,9 +472,18 @@ class _IntegratedFooterBody extends StatelessWidget {
                                     .copyWith(fontSize: 12),
                               ),
                             ),
-                          if (rating != null) ...<Widget>[
+                          if (isFavourite) ...<Widget>[
                             if (metadataLine.isNotEmpty)
-                              const SizedBox(width: 6),
+                              const SizedBox(width: 4),
+                            Icon(
+                              Icons.favorite_rounded,
+                              size: 12,
+                              color: colors.statusDanger,
+                            ),
+                          ],
+                          if (rating != null) ...<Widget>[
+                            if (metadataLine.isNotEmpty || isFavourite)
+                              const SizedBox(width: 5),
                             Icon(
                               Icons.star_rounded,
                               size: 13,
@@ -407,7 +494,9 @@ class _IntegratedFooterBody extends StatelessWidget {
                               rating!.toStringAsFixed(1),
                               style: context.afterglowType.metaTabular.copyWith(
                                 fontSize: 11.5,
-                                color: colors.textSecondary,
+                                color: isPersonalRating
+                                    ? colors.ratingStar
+                                    : colors.textSecondary,
                               ),
                             ),
                           ],

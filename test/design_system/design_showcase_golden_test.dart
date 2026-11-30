@@ -37,7 +37,7 @@ Future<void> _pumpShowcaseForGolden(
           () => _FixedThemeModeNotifier(themeMode),
         ),
       ],
-      child: const AfterglowApp(),
+      child: const AfterglowShowcaseApp(),
     ),
   );
 
@@ -62,7 +62,7 @@ void main() {
       );
 
       await expectLater(
-        find.byType(AfterglowApp),
+        find.byType(AfterglowShowcaseApp),
         matchesGoldenFile('goldens/01_home_night_premiere_phone.png'),
       );
     });
@@ -77,7 +77,7 @@ void main() {
       );
 
       await expectLater(
-        find.byType(AfterglowApp),
+        find.byType(AfterglowShowcaseApp),
         matchesGoldenFile('goldens/02_home_daylight_iris_phone.png'),
       );
     });
@@ -102,7 +102,7 @@ void main() {
         await tester.pumpAndSettle();
 
         await expectLater(
-          find.byType(AfterglowApp),
+          find.byType(AfterglowShowcaseApp),
           matchesGoldenFile('goldens/03_rails_and_moods_dark_phone.png'),
         );
       },
@@ -124,7 +124,7 @@ void main() {
       await tester.pumpAndSettle();
 
       await expectLater(
-        find.byType(AfterglowApp),
+        find.byType(AfterglowShowcaseApp),
         matchesGoldenFile('goldens/04_search_dark_phone.png'),
       );
     });
@@ -147,7 +147,7 @@ void main() {
       await tester.pumpAndSettle();
 
       await expectLater(
-        find.byType(AfterglowApp),
+        find.byType(AfterglowShowcaseApp),
         matchesGoldenFile('goldens/05_empty_state_dark_phone.png'),
       );
 
@@ -155,7 +155,7 @@ void main() {
       await tester.pumpAndSettle();
 
       await expectLater(
-        find.byType(AfterglowApp),
+        find.byType(AfterglowShowcaseApp),
         matchesGoldenFile('goldens/06_loading_shimmer_dark_phone.png'),
       );
     });
@@ -178,7 +178,7 @@ void main() {
         await tester.pumpAndSettle();
 
         await expectLater(
-          find.byType(AfterglowApp),
+          find.byType(AfterglowShowcaseApp),
           matchesGoldenFile('goldens/07_design_studio_dark.png'),
         );
       },
@@ -194,7 +194,7 @@ void main() {
       );
 
       await expectLater(
-        find.byType(AfterglowApp),
+        find.byType(AfterglowShowcaseApp),
         matchesGoldenFile('goldens/08_home_adaptive_desktop_dark.png'),
       );
     });
@@ -217,7 +217,7 @@ void main() {
         await tester.pumpAndSettle();
 
         await expectLater(
-          find.byType(AfterglowApp),
+          find.byType(AfterglowShowcaseApp),
           matchesGoldenFile('goldens/09_library_dark_phone.png'),
         );
 
@@ -225,7 +225,7 @@ void main() {
         await tester.pumpAndSettle();
 
         await expectLater(
-          find.byType(AfterglowApp),
+          find.byType(AfterglowShowcaseApp),
           matchesGoldenFile('goldens/10_profile_dark_phone.png'),
         );
       },

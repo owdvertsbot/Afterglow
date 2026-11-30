@@ -27,7 +27,9 @@ void main() {
           tester.view.resetDevicePixelRatio();
         });
 
-        await tester.pumpWidget(const ProviderScope(child: AfterglowApp()));
+        await tester.pumpWidget(
+          const ProviderScope(child: AfterglowShowcaseApp()),
+        );
         await tester.pumpAndSettle();
         expect(tester.takeException(), isNull);
 

@@ -54,29 +54,42 @@ Resolve all engineering and design trade-offs strictly in this order:
 
 - **No Overengineering or Premature Native Bridges:** No single-line pass-through `UseCase` classes, no unjustified third-party packages (including no premature `ThumbHash` image-processing pipeline in M1), and **no custom Kotlin `MethodChannel` bridges or display refresh-rate negotiation in MVP** before a concrete product requirement demands them.
 - **No Rendering or Cross-Platform Myths:** Impeller does **not** guarantee 60/120fps—enforce `ResizeImage` (`memCacheWidth`), granular `.select(...)` rebuilds, and zero scrolling `BackdropFilter` stacks. Evaluate Web SQLite/Wasm (`sqlite3.wasm`, `OPFS`/`COOP`/`COEP` vs. `IndexedDB`) and Web image caching separately from native SQLite when Stage 3 begins.
-- **No Placeholder / Incomplete Screens:** Deliver each milestone (`M1 → M7` in [`FEATURE_ROADMAP.md`](file:///home/antigravity/docs/FEATURE_ROADMAP.md)) as a working, tested vertical slice.
+- **No Placeholder / Incomplete Screens:** Deliver each milestone (`M1 → M7` in [`docs/FEATURE_ROADMAP.md`](docs/FEATURE_ROADMAP.md)) as a working, tested vertical slice.
 - **Layer Isolation:** Zero `supabase_flutter`, `drift` SQL, or HTTP imports inside presentation widgets/controllers; zero cross-feature internal imports.
 - **UI/UX & Accessibility Discipline:** Semantic tokens only; **zero click sound effects**; zero artificial waits or bouncy overshoot; `48×48dp` minimum touch targets; `200%` text-scale resilience; `SpoilerGuard` hiding veiled text from screen readers until tapped.
 - **Security Discipline:** Enable and force permanent-account owner RLS (`TO authenticated USING ((SELECT auth.uid()) = user_id)`) on every cloud user table, verified directly by `pgTAP` (`is_anonymous` is an `auth.jwt()` claim, not a table column). Keep `SUPABASE_SERVICE_ROLE_KEY` and `TMDB_API_READ_TOKEN` strictly inside Supabase Edge Function secrets.
 
 ---
 
-## 5. Mandatory 8-Step Feature & Milestone Workflow
+## 5. Frontend Engineering & UX Quality Mandate
 
-1. **Requirement Analysis** → 2. **UX & Interaction States** → 3. **Technical & Data/Sync Design** → 4. **Implementation Plan** → 5. **Implementation** → 6. **Automated Tests** → 7. **Verification** (`dart format`, `flutter analyze`, `flutter test`, build check) → 8. **Documentation Sync**.
+Act as a **senior corporate frontend engineer, principal product designer, and interaction-design specialist** (10+ years building polished consumer products). Treat the frontend as a first-class product responsibility—never as a minimal UI wrapper around backend/database plumbing (full mandate: [`docs/FRONTEND_UX_MANDATE.md`](docs/FRONTEND_UX_MANDATE.md)):
+
+1. **Understandable Without Explanation:** Make every screen effortlessly intuitive without childish simplification, icon-caption clutter, or tutorial walls. Prefer clear visual communication over prose; use purposeful illustrations only where they communicate better than text (welcoming empty states, onboarding, reassurance, confirmation), never as decoration.
+2. **Design Every Interaction & Gesture:** Every interactive control must handle resting, pressed, hover, focus, selected, disabled, loading, success, error, restrained haptics, `>= 48×48dp` hit areas, rapid-tap protection (no accidental duplicate actions), and destructive-action protection/undo. Gestures must never conflict with OS navigation (`Predictive Back`) or scrolling, and must always have an accessible non-gesture alternative.
+3. **Purposeful Motion & Visual Craftsmanship:** Use `AfterglowMotion` transitions (screens, tabs, `Hero` posters, details, search, bottom sheets/dialogs, Watchlist toggles, episode completion, theme changes, loading-to-ready) to convey continuity and cause-and-effect while honouring OS Reduced Motion. Audit spacing, typography, unobstructed `16:9` / `2:3` / `4:5` artwork framing (zero distortion, zero careless face/subject cropping, zero layout shift on load, designed missing-art fallbacks), safe areas, keyboard behaviour, and Dark/Light parity (*District by Zomato* is a quality bar, not a template to copy).
+4. **Complete 10-State UX Coverage & Zero Developer Jargon:** Design every screen and major component across all 10 states: (1) first-time/empty, (2) populated, (3) loading, (4) error, (5) offline, (6) partial-data, (7) long-title/unusual-content, (8) small-screen, (9) `200%` large-text/accessibility, and (10) success/confirmation. Never expose raw exceptions, SQL/database terminology, or developer labels to users.
+5. **UX Before Schema, Experience Testing & Shipping Gate:** Map user journeys, visual hierarchy, states, navigation/gestures, and reusable token-driven components *before* implementing schemas or screens. Test real journeys, rapid taps, keyboard/back behaviour, and **visually inspect rendered screenshots at realistic phone dimensions** (fixing visual regressions rather than blindly updating goldens). Do not declare any feature complete unless an experienced product-design team would ship it—and never cross milestone boundaries without explicit Product Owner approval.
 
 ---
 
-## 6. Documentation Index
+## 6. Mandatory 8-Step Feature & Milestone Workflow
 
-- [`docs/PRODUCT_VISION.md`](file:///home/antigravity/docs/PRODUCT_VISION.md) — Approved product baseline, MVP scope, & local-vs-synced transparency
-- [`docs/TECH_STACK_COMPARISON.md`](file:///home/antigravity/docs/TECH_STACK_COMPARISON.md) — Verified `2026-11-29` stable package matrix & Native vs. Web SQLite evaluation
-- [`docs/decisions/ADR-001-frontend-framework.md`](file:///home/antigravity/docs/decisions/ADR-001-frontend-framework.md) — Approved Flutter ADR & technical guardrails
-- [`docs/ARCHITECTURE.md`](file:///home/antigravity/docs/ARCHITECTURE.md) — 6-layer modularity, local-first auth/linking state machine, & TMDB gateway
-- [`docs/DATABASE_DESIGN.md`](file:///home/antigravity/docs/DATABASE_DESIGN.md) — `account_user_id` SQLite + cloud Postgres schema, separated sync cursors/timestamps, RLS, & integrity risks
-- [`docs/DESIGN_PHILOSOPHY.md`](file:///home/antigravity/docs/DESIGN_PHILOSOPHY.md) — *Ultraviolet Cinema* (*Night Premiere* & *Daylight Iris*) visual specification & District benchmark rules
-- [`docs/DESIGN_SYSTEM_PLAN.md`](file:///home/antigravity/docs/DESIGN_SYSTEM_PLAN.md) — Semantic tokens, typography, motion, & MVP component catalogue
-- [`docs/FEATURE_ROADMAP.md`](file:///home/antigravity/docs/FEATURE_ROADMAP.md) — 7 solo-developer MVP milestones (`M1–M7`) with acceptance criteria & tests
-- [`docs/SECURITY_AND_PRIVACY.md`](file:///home/antigravity/docs/SECURITY_AND_PRIVACY.md) — Zero-Trust secrets, `RSA OAEP` + `AES-GCM` Keystore storage, RLS, & guarded sign-out
-- [`docs/TESTING_STRATEGY.md`](file:///home/antigravity/docs/TESTING_STRATEGY.md) — 6-layer testing trophy & milestone CI gates
-- [`docs/PLATFORM_STRATEGY.md`](file:///home/antigravity/docs/PLATFORM_STRATEGY.md) — Pragmatic Android-first execution & separate Web/Desktop considerations
+1. **Requirement Analysis** → 2. **UX & Interaction States** *(journeys, hierarchy, gestures, & all 10 UX states)* → 3. **Technical & Data/Sync Design** → 4. **Implementation Plan** → 5. **Implementation** → 6. **Automated & Experience Tests** *(including rendered screenshot inspection)* → 7. **Verification** (`dart format`, `flutter analyze`, `flutter test`, build check, 10-question UX shipping gate) → 8. **Documentation Sync**.
+
+---
+
+## 7. Documentation Index
+
+- [`docs/FRONTEND_UX_MANDATE.md`](docs/FRONTEND_UX_MANDATE.md) — Permanent frontend engineering, interaction design, & 10-state UX quality mandate
+- [`docs/PRODUCT_VISION.md`](docs/PRODUCT_VISION.md) — Approved product baseline, MVP scope, & local-vs-synced transparency
+- [`docs/TECH_STACK_COMPARISON.md`](docs/TECH_STACK_COMPARISON.md) — Verified `2026-11-29` stable package matrix & Native vs. Web SQLite evaluation
+- [`docs/decisions/ADR-001-frontend-framework.md`](docs/decisions/ADR-001-frontend-framework.md) — Approved Flutter ADR & technical guardrails
+- [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) — 6-layer modularity, local-first auth/linking state machine, & TMDB gateway
+- [`docs/DATABASE_DESIGN.md`](docs/DATABASE_DESIGN.md) — `account_user_id` SQLite + cloud Postgres schema, separated sync cursors/timestamps, RLS, & integrity risks
+- [`docs/DESIGN_PHILOSOPHY.md`](docs/DESIGN_PHILOSOPHY.md) — *Ultraviolet Cinema* (*Night Premiere* & *Daylight Iris*) visual specification & District benchmark rules
+- [`docs/DESIGN_SYSTEM_PLAN.md`](docs/DESIGN_SYSTEM_PLAN.md) — Semantic tokens, typography, motion, & MVP component catalogue
+- [`docs/FEATURE_ROADMAP.md`](docs/FEATURE_ROADMAP.md) — 7 solo-developer MVP milestones (`M1–M7`) with acceptance criteria & tests
+- [`docs/SECURITY_AND_PRIVACY.md`](docs/SECURITY_AND_PRIVACY.md) — Zero-Trust secrets, `RSA OAEP` + `AES-GCM` Keystore storage, RLS, & guarded sign-out
+- [`docs/TESTING_STRATEGY.md`](docs/TESTING_STRATEGY.md) — 6-layer testing trophy & milestone CI gates
+- [`docs/PLATFORM_STRATEGY.md`](docs/PLATFORM_STRATEGY.md) — Pragmatic Android-first execution & separate Web/Desktop considerations

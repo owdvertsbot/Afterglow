@@ -3,7 +3,7 @@
 // source of truth, with an optional live check against the public GitHub Releases
 // API so newly published stable tags appear immediately even while Pages deploys.
 
-const EXACT_STABLE_TAG_RE = /^v([1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/;
+const EXACT_STABLE_TAG_RE = /^v(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/;
 const SHA256_RE = /\b([a-fA-F0-9]{64})\b/;
 const STORAGE_THEME_KEY = 'afterglow_site_theme';
 
@@ -189,11 +189,17 @@ function parseLiveReleasesPayload(releases) {
     });
     if (!apk) continue;
 
+    const majorNum = Number.parseInt(match[1], 10);
+    const minorNum = Number.parseInt(match[2], 10);
+    const patchNum = Number.parseInt(match[3], 10);
+    if (majorNum === 0 && minorNum === 0 && patchNum === 0) continue;
+
     const shaMatch = SHA256_RE.exec(String(rel.body || ''));
     valid.push({
-      major: Number.parseInt(match[1], 10),
-      minor: Number.parseInt(match[2], 10),
-      patch: Number.parseInt(match[3], 10),
+      major: majorNum,
+      minor: minorNum,
+      patch: patchNum,
+      isEarlyDevelopment: majorNum === 0,
       tag,
       version: `${match[1]}.${match[2]}.${match[3]}`,
       publishedAt: rel.published_at || null,
@@ -253,7 +259,7 @@ function renderManifestState(manifest) {
 
   if (!manifest.hasStableRelease || !latest) {
     badge?.setAttribute('data-state', 'pre-release');
-    if (badgeText) badgeText.textContent = 'Pre-1.0 Development · No Stable Release Yet';
+    if (badgeText) badgeText.textContent = 'Pre-1.0 Development · No Published Release Yet';
     if (descEl && manifest.statusMessage) descEl.textContent = manifest.statusMessage;
     if (downloadBtn) {
       downloadBtn.classList.add('btn-disabled');
@@ -263,16 +269,22 @@ function renderManifestState(manifest) {
     return;
   }
 
-  badge?.setAttribute('data-state', 'stable');
+  const isEarlyDev =
+    latest.isEarlyDevelopment === true || String(latest.version || '').startsWith('0.');
+
+  badge?.setAttribute('data-state', isEarlyDev ? 'pre-release' : 'stable');
   if (badgeText) {
-    badgeText.textContent = `Latest Stable Release · ${latest.tag}`;
+    badgeText.textContent = isEarlyDev
+      ? `Early Development Release · ${latest.tag}`
+      : `Latest Stable Release · ${latest.tag}`;
   }
   if (titleEl) {
     titleEl.textContent = `Afterglow ${latest.version} for Android`;
   }
   if (descEl) {
-    descEl.textContent =
-      'Official signed production Android APK built from verified source via GitHub Actions. Installs cleanly and preserves your local library across updates.';
+    descEl.textContent = isEarlyDev
+      ? 'Official production-signed early development APK built via GitHub Actions (Milestones 1–2.1: Ultraviolet Cinema design system, local SQLite library, watchlist, half-star ratings, and flexible viewing history).'
+      : 'Official signed production Android APK built from verified source via GitHub Actions. Installs cleanly and preserves your local library across updates.';
   }
   if (downloadBtn && latest.apkUrl) {
     downloadBtn.setAttribute('href', latest.apkUrl);
@@ -288,10 +300,14 @@ function renderManifestState(manifest) {
     heroDownloadLabel.textContent = `Download for Android (${latest.tag})`;
   }
   if (heroVersionPill) {
-    heroVersionPill.textContent = `Latest Stable ${latest.tag}`;
+    heroVersionPill.textContent = isEarlyDev
+      ? `Early Release ${latest.tag}`
+      : `Latest Stable ${latest.tag}`;
   }
   if (versionEl) {
-    versionEl.textContent = latest.version;
+    versionEl.textContent = isEarlyDev
+      ? `${latest.version} (Early Dev)`
+      : latest.version;
   }
   if (dateEl) {
     dateEl.textContent = latest.publishedDateHuman || 'Published';

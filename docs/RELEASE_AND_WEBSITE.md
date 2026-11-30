@@ -38,12 +38,20 @@ flowchart LR
 
 ---
 
-## 3. Android Production Signing Setup (Required Before Tagging `v1.0.0`)
+## 3. Android Production Signing Identity (Active & Provisioned)
+
+**Permanent Public Signing Certificate Metadata (Safe to Verify Publicly):**
+- **Application ID:** `app.afterglow.afterglow`
+- **Key Alias:** `afterglow_production_release`
+- **Certificate Subject (`DN`):** `CN=Afterglow Android Release, OU=Engineering, O=Afterglow, L=London, C=GB`
+- **Algorithm & Validity:** `4096-bit RSA` (`SHA256withRSA`, PKCS12), valid `2026-11-30` → `2054-04-17` (`10,000` days)
+- **Certificate SHA-256 Fingerprint:** `71:9A:8D:CD:65:08:18:FC:1D:B7:1D:F6:49:15:95:7C:0F:71:00:2B:22:9C:5C:40:86:ED:B3:52:4B:8D:BB:08`
+- **Certificate SHA-1 Fingerprint:** `E3:86:C0:5B:3E:AA:1A:84:9D:0F:5F:A1:E5:C2:7C:91:78:F0:C9:C9`
 
 **Critical Security Rules:**
 - **Never** commit `.jks` / `.keystore` files, `android/key.properties`, or passwords to Git (`.gitignore` blocks them).
-- **Never** lose or rotate your production keystore lightly: Android requires updates installed over an existing APK (`app.afterglow.afterglow`) to share the **exact same signing certificate**. Store an encrypted offline backup of your keystore and credentials in your password manager.
-- Both [`android/app/build.gradle.kts`](../android/app/build.gradle.kts) (`-PrequireReleaseSigning=true`) and [`release-android.yml`](../.github/workflows/release-android.yml) (`apksigner` certificate check) **refuse** to publish debug-signed or unsigned APKs.
+- **Never** lose or rotate your production keystore lightly: Android requires updates installed over an existing APK (`app.afterglow.afterglow`) to share the **exact same signing certificate** (`71:9A:8D:CD:...`). Keep your private Google Drive Signing Vault backup (`Afterglow Production Signing Vault (KEEP PRIVATE)`) and offline password-manager copy safe.
+- Both [`android/app/build.gradle.kts`](../android/app/build.gradle.kts) (`-PrequireReleaseSigning=true`) and [`release-android.yml`](../.github/workflows/release-android.yml) (`apksigner` certificate SHA-256 fingerprint check) **refuse** to publish debug-signed, unsigned, or mismatched-key APKs.
 
 ### Step 3.1 — Generate Your Production Keystore Once (On Your Local Machine)
 

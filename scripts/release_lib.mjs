@@ -40,7 +40,9 @@ export function parseReleaseTag(rawTag) {
     ? `${major}.${minor}.${patch}-${prerelease}`
     : `${major}.${minor}.${patch}`;
   const buildNumber = computeAndroidBuildNumber({ major, minor, patch });
-  const isStable = prerelease === null && major >= 1;
+  const isNonZeroVersion = major > 0 || minor > 0 || patch > 0;
+  const isOfficialRelease = prerelease === null && isNonZeroVersion;
+  const isEarlyDevelopment = major === 0;
 
   return {
     tag: trimmed,
@@ -50,7 +52,8 @@ export function parseReleaseTag(rawTag) {
     prerelease,
     versionName,
     buildNumber,
-    isStable,
+    isStable: isOfficialRelease,
+    isEarlyDevelopment,
   };
 }
 
@@ -176,6 +179,7 @@ export function selectLatestStableRelease(releases, sha256ByTag = {}) {
       tag: parsed.tag,
       version: parsed.versionName,
       buildNumber: parsed.buildNumber,
+      isEarlyDevelopment: parsed.isEarlyDevelopment,
       name: String(rel.name || `Afterglow ${parsed.tag}`).trim(),
       publishedAt,
       publishedDateHuman: formatDateHuman(publishedAt),

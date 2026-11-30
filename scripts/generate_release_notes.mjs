@@ -71,8 +71,14 @@ const previousTag = findPreviousStableTag(parsed.tag);
 const commits = collectCommitHighlights(previousTag);
 
 const lines = [
-  `## Afterglow ${parsed.tag}`,
+  `## Afterglow ${parsed.tag}${parsed.isEarlyDevelopment ? ' — Early Development Release' : ''}`,
   '',
+  ...(parsed.isEarlyDevelopment
+    ? [
+        '> **Early Development Preview (Pre-1.0 MVP):** Includes the completed *Ultraviolet Cinema* design system and local-first SQLite library, watchlist, half-star ratings, and flexible viewing history (`Milestones 1–2.1`). Cloud sync, live TMDB gateway, and episode-level TV tracking remain scheduled for upcoming milestones.',
+        '',
+      ]
+    : []),
   previousTag
     ? `Changes since \`${previousTag}\`:`
     : 'Highlights in this release:',

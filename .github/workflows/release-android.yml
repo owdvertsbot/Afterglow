@@ -125,6 +125,26 @@ jobs:
           echo "$OUTPUT" | grep -q "Refusing to sign a public release APK with debug keys"
           echo "Verified: Gradle release-signing guard actively blocks debug-signed public releases."
 
+      - name: Verify GitHub Actions keystore secret & certificate SHA-256 without exposing secrets
+        env:
+          KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          AFTERGLOW_KS_PASS: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          KEY_PW: ${{ secrets.ANDROID_KEY_PASSWORD }}
+          EXPECTED_CERT_SHA256: '71:9A:8D:CD:65:08:18:FC:1D:B7:1D:F6:49:15:95:7C:0F:71:00:2B:22:9C:5C:40:86:ED:B3:52:4B:8D:BB:08'
+        run: |
+          if [ -z "$KEYSTORE_B64" ] || [ -z "$AFTERGLOW_KS_PASS" ] || [ -z "$KEY_ALIAS" ] || [ -z "$KEY_PW" ]; then
+            echo "::error::Required ANDROID_KEY* secrets are not accessible in GitHub Actions."
+            exit 1
+          fi
+          TMP_KS="$RUNNER_TEMP/dryrun-verify.jks"
+          printf '%s' "$KEYSTORE_B64" | tr -d ' \t\r\n' | base64 -d > "$TMP_KS"
+          chmod 600 "$TMP_KS"
+          CERT_OUT=$(keytool -list -v -keystore "$TMP_KS" -storepass:env AFTERGLOW_KS_PASS -alias "$KEY_ALIAS")
+          rm -f "$TMP_KS"
+          echo "$CERT_OUT" | grep -Fq "SHA256: $EXPECTED_CERT_SHA256"
+          echo "Verified: GitHub Actions accessed the production keystore cleanly and matched SHA-256 $EXPECTED_CERT_SHA256."
+
       - name: Preview release notes & audit signing secrets readiness
         env:
           PREVIEW_TAG: ${{ needs.verify.outputs.tag }}
@@ -223,6 +243,7 @@ jobs:
         id: artifact
         env:
           TAG: ${{ needs.verify.outputs.tag }}
+          EXPECTED_CERT_HEX: '719a8dcd650818fc1db71df64915957c0f71002b229c5c4086edb3524b8dbb08'
         run: |
           RAW_APK="build/app/outputs/flutter-apk/app-release.apk"
           FINAL_APK="afterglow-${TAG}-android.apk"
@@ -240,6 +261,7 @@ jobs:
             echo "::error::Release APK is signed with the Android Debug certificate! Aborting publication."
             exit 1
           fi
+          echo "$CERT_INFO" | tr '[:upper:]' '[:lower:]' | grep -Fq "$EXPECTED_CERT_HEX"
 
           sha256sum "$FINAL_APK" > "${FINAL_APK}.sha256"
           SHA256_HEX=$(awk '{print $1}' "${FINAL_APK}.sha256")

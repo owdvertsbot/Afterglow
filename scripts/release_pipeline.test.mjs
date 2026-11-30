@@ -14,17 +14,25 @@ import {
   selectLatestStableRelease,
 } from './release_lib.mjs';
 
-test('parseReleaseTag validates SemVer tags and computes strictly increasing Android buildNumbers', () => {
+test('parseReleaseTag validates SemVer tags (including v0.2.1 early dev) and computes strictly increasing Android buildNumbers', () => {
+  const v021 = parseReleaseTag('v0.2.1');
   const v100 = parseReleaseTag('v1.0.0');
   const v101 = parseReleaseTag('v1.0.1');
   const v110 = parseReleaseTag('v1.1.0');
   const v200 = parseReleaseTag('v2.0.0');
   const rc = parseReleaseTag('v1.0.0-rc.1');
 
+  assert.equal(v021.versionName, '0.2.1');
+  assert.equal(v021.buildNumber, 2010);
+  assert.equal(v021.isStable, true);
+  assert.equal(v021.isEarlyDevelopment, true);
+
   assert.equal(v100.versionName, '1.0.0');
   assert.equal(v100.isStable, true);
+  assert.equal(v100.isEarlyDevelopment, false);
   assert.equal(rc.isStable, false);
 
+  assert.ok(v021.buildNumber < v100.buildNumber);
   assert.ok(v100.buildNumber < v101.buildNumber);
   assert.ok(v101.buildNumber < v110.buildNumber);
   assert.ok(v110.buildNumber < v200.buildNumber);

@@ -1,0 +1,214 @@
+import assert from 'node:assert/strict';
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import test from 'node:test';
+import { buildWebsite } from './build_website.mjs';
+import {
+  ANDROID_MIN_VERSION_LABEL,
+  ANDROID_PACKAGE_ID,
+  buildReleaseManifest,
+  computeAndroidBuildNumber,
+  extractSha256,
+  parseReleaseTag,
+  selectLatestStableRelease,
+} from './release_lib.mjs';
+
+test('parseReleaseTag validates SemVer tags and computes strictly increasing Android buildNumbers', () => {
+  const v100 = parseReleaseTag('v1.0.0');
+  const v101 = parseReleaseTag('v1.0.1');
+  const v110 = parseReleaseTag('v1.1.0');
+  const v200 = parseReleaseTag('v2.0.0');
+  const rc = parseReleaseTag('v1.0.0-rc.1');
+
+  assert.equal(v100.versionName, '1.0.0');
+  assert.equal(v100.isStable, true);
+  assert.equal(rc.isStable, false);
+
+  assert.ok(v100.buildNumber < v101.buildNumber);
+  assert.ok(v101.buildNumber < v110.buildNumber);
+  assert.ok(v110.buildNumber < v200.buildNumber);
+  assert.equal(computeAndroidBuildNumber({ major: 1, minor: 2, patch: 3 }), 102030);
+
+  assert.throws(() => parseReleaseTag('1.0.0'), /Invalid SemVer tag/);
+  assert.throws(() => parseReleaseTag('v1.0'), /Invalid SemVer tag/);
+});
+
+test('selectLatestStableRelease rejects drafts, pre-releases, pre-1.0 tags, and debug APKs', () => {
+  const releases = [
+    {
+      tag_name: 'v0.1.0-m1',
+      draft: true,
+      prerelease: false,
+      assets: [
+        {
+          name: 'afterglow-v0.1.0-m1-android.apk',
+          size: 20_000_000,
+          browser_download_url: 'https://github.com/owdvertsbot/Afterglow/releases/download/v0.1.0-m1/app.apk',
+        },
+      ],
+    },
+    {
+      tag_name: 'v1.2.0-rc.1',
+      draft: false,
+      prerelease: true,
+      assets: [
+        {
+          name: 'afterglow-v1.2.0-rc.1-android.apk',
+          size: 26_000_000,
+          browser_download_url: 'https://github.com/owdvertsbot/Afterglow/releases/download/v1.2.0-rc.1/app.apk',
+        },
+      ],
+    },
+    {
+      tag_name: 'v1.0.0',
+      draft: false,
+      prerelease: false,
+      assets: [
+        {
+          name: 'app-debug.apk',
+          size: 40_000_000,
+          browser_download_url: 'https://github.com/owdvertsbot/Afterglow/releases/download/v1.0.0/app-debug.apk',
+        },
+      ],
+    },
+  ];
+
+  assert.equal(selectLatestStableRelease(releases), null);
+  const manifest = buildReleaseManifest({ releases });
+  assert.equal(manifest.hasStableRelease, false);
+  assert.equal(manifest.latestRelease, null);
+});
+
+test('selectLatestStableRelease picks highest SemVer stable release and extracts APK URL, size, notes, and SHA-256', () => {
+  const sampleSha =
+    'a3f5c8e90123456789abcdef0123456789abcdef0123456789abcdef01234567';
+  const releases = [
+    {
+      tag_name: 'v1.0.0',
+      name: 'Afterglow v1.0.0',
+      draft: false,
+      prerelease: false,
+      published_at: '2026-12-01T12:00:00Z',
+      html_url: 'https://github.com/owdvertsbot/Afterglow/releases/tag/v1.0.0',
+      body: '## Afterglow v1.0.0\n- Initial stable release.\n',
+      assets: [
+        {
+          name: 'afterglow-v1.0.0-android.apk',
+          size: 24_117_248,
+          browser_download_url:
+            'https://github.com/owdvertsbot/Afterglow/releases/download/v1.0.0/afterglow-v1.0.0-android.apk',
+        },
+      ],
+    },
+    {
+      tag_name: 'v1.1.0',
+      name: 'Afterglow v1.1.0',
+      draft: false,
+      prerelease: false,
+      published_at: '2026-12-15T18:30:00Z',
+      html_url: 'https://github.com/owdvertsbot/Afterglow/releases/tag/v1.1.0',
+      body: [
+        '## Afterglow v1.1.0',
+        '- Added episode-level progress tracking and SpoilerGuard.',
+        '- Improved Personal Library filtering speed.',
+        '',
+        `| **SHA-256** | \`${sampleSha}\` |`,
+      ].join('\n'),
+      assets: [
+        {
+          name: 'afterglow-v1.1.0-android.apk',
+          size: 26_214_400,
+          browser_download_url:
+            'https://github.com/owdvertsbot/Afterglow/releases/download/v1.1.0/afterglow-v1.1.0-android.apk',
+        },
+        {
+          name: 'afterglow-v1.1.0-android.apk.sha256',
+          size: 98,
+          browser_download_url:
+            'https://github.com/owdvertsbot/Afterglow/releases/download/v1.1.0/afterglow-v1.1.0-android.apk.sha256',
+        },
+      ],
+    },
+  ];
+
+  const latest = selectLatestStableRelease(releases);
+  assert.ok(latest);
+  assert.equal(latest.tag, 'v1.1.0');
+  assert.equal(latest.version, '1.1.0');
+  assert.equal(
+    latest.apkUrl,
+    'https://github.com/owdvertsbot/Afterglow/releases/download/v1.1.0/afterglow-v1.1.0-android.apk',
+  );
+  assert.equal(latest.apkSizeHuman, '25.0 MB');
+  assert.equal(latest.sha256, sampleSha);
+  assert.equal(latest.releaseNotes.length, 2);
+  assert.equal(
+    extractSha256(`${sampleSha}  afterglow-v1.1.0-android.apk\n`, 'afterglow-v1.1.0-android.apk'),
+    sampleSha,
+  );
+});
+
+test('buildWebsite produces valid static bundle in both pre-release and stable-release states', async () => {
+  const tempRoot = mkdtempSync(join(tmpdir(), 'afterglow-web-test-'));
+  try {
+    const outEmpty = join(tempRoot, 'dist-empty');
+    const emptyManifest = await buildWebsite({
+      outDir: outEmpty,
+      offline: true,
+      nowIso: '2026-11-29T20:00:00.000Z',
+    });
+
+    assert.equal(emptyManifest.hasStableRelease, false);
+    assert.equal(emptyManifest.packageId, ANDROID_PACKAGE_ID);
+    assert.equal(emptyManifest.minAndroidVersion, ANDROID_MIN_VERSION_LABEL);
+    assert.ok(existsSync(join(outEmpty, '.nojekyll')));
+    assert.ok(existsSync(join(outEmpty, 'index.html')));
+    assert.ok(existsSync(join(outEmpty, 'assets/screens/home-dark.png')));
+    assert.ok(existsSync(join(outEmpty, 'assets/fonts/PlusJakartaSans-Variable.ttf')));
+
+    const html = readFileSync(join(outEmpty, 'index.html'), 'utf8');
+    const h1Matches = html.match(/<h1\b/g) ?? [];
+    assert.equal(h1Matches.length, 1, 'Page must have exactly one <h1>');
+    assert.match(html, /not endorsed or certified by TMDB/);
+
+    // Verify simulated stable release JSON input populates manifest accurately
+    const fixturePath = join(tempRoot, 'releases.json');
+    const sha = 'b4e6d8f00123456789abcdef0123456789abcdef0123456789abcdef01234567';
+    writeFileSync(
+      fixturePath,
+      JSON.stringify([
+        {
+          tag_name: 'v1.0.0',
+          name: 'Afterglow v1.0.0',
+          draft: false,
+          prerelease: false,
+          published_at: '2026-12-20T10:00:00Z',
+          html_url: 'https://github.com/owdvertsbot/Afterglow/releases/tag/v1.0.0',
+          body: `- First official signed release.\n\nSHA-256: \`${sha}\``,
+          assets: [
+            {
+              name: 'afterglow-v1.0.0-android.apk',
+              size: 23_068_672,
+              browser_download_url:
+                'https://github.com/owdvertsbot/Afterglow/releases/download/v1.0.0/afterglow-v1.0.0-android.apk',
+            },
+          ],
+        },
+      ]),
+      'utf8',
+    );
+
+    const outPopulated = join(tempRoot, 'dist-populated');
+    const populatedManifest = await buildWebsite({
+      outDir: outPopulated,
+      releasesJsonPath: fixturePath,
+    });
+    assert.equal(populatedManifest.hasStableRelease, true);
+    assert.equal(populatedManifest.latestRelease.tag, 'v1.0.0');
+    assert.equal(populatedManifest.latestRelease.apkSizeHuman, '22.0 MB');
+    assert.equal(populatedManifest.latestRelease.sha256, sha);
+  } finally {
+    rmSync(tempRoot, { recursive: true, force: true });
+  }
+});

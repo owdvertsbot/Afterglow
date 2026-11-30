@@ -1,0 +1,341 @@
+name: Release Android APK
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      version_preview:
+        description: 'SemVer tag to validate in safe dry-run mode (no release published)'
+        required: false
+        default: 'v1.0.0'
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    name: Format, Analyze & Test Gate
+    runs-on: ubuntu-24.04
+    outputs:
+      tag: ${{ steps.meta.outputs.tag }}
+      version_name: ${{ steps.meta.outputs.version_name }}
+      build_number: ${{ steps.meta.outputs.build_number }}
+      is_stable: ${{ steps.meta.outputs.is_stable }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Set up Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Validate SemVer release tag
+        id: meta
+        env:
+          RAW_TAG: ${{ github.event_name == 'workflow_dispatch' && inputs.version_preview || github.ref_name }}
+        run: |
+          node --input-type=module <<'EOF'
+          import { appendFileSync } from 'node:fs';
+          import { parseReleaseTag } from './scripts/release_lib.mjs';
+
+          const parsed = parseReleaseTag(process.env.RAW_TAG);
+          const lines = [
+            `tag=${parsed.tag}`,
+            `version_name=${parsed.versionName}`,
+            `build_number=${parsed.buildNumber}`,
+            `is_stable=${parsed.isStable}`,
+          ];
+          appendFileSync(process.env.GITHUB_OUTPUT, `${lines.join('\n')}\n`, 'utf8');
+          console.log(`Validated release tag: ${JSON.stringify(parsed)}`);
+          EOF
+
+      - name: Set up Java 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '17'
+
+      - name: Install Flutter SDK
+        uses: subosito/flutter-action@v2
+        with:
+          flutter-version: '3.50.0'
+          channel: 'stable'
+          cache: true
+
+      - name: Verify Dart formatting
+        run: dart format --output=none --set-exit-if-changed .
+
+      - name: Run strict Flutter static analysis
+        run: flutter analyze --fatal-infos --fatal-warnings
+
+      - name: Run full Flutter test suite
+        run: flutter test
+
+      - name: Verify website & release manifest pipeline
+        run: |
+          node --test scripts/release_pipeline.test.mjs
+          node scripts/build_website.mjs --offline
+
+  validate-dry-run:
+    name: Safe Release Pipeline Dry-Run Validation
+    needs: verify
+    if: github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Set up Java 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '17'
+
+      - name: Set up Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Install Flutter SDK
+        uses: subosito/flutter-action@v2
+        with:
+          flutter-version: '3.50.0'
+          channel: 'stable'
+          cache: true
+
+      - name: Verify Gradle refuses unsigned/debug-signed public release builds
+        run: |
+          flutter pub get
+          set +e
+          OUTPUT=$(cd android && ./gradlew :app:assembleRelease -PrequireReleaseSigning=true --dry-run 2>&1)
+          STATUS=$?
+          set -e
+          if [ "$STATUS" -eq 0 ]; then
+            echo "::error::Expected Gradle -PrequireReleaseSigning=true guard to block unconfigured signing!"
+            exit 1
+          fi
+          echo "$OUTPUT" | grep -q "Refusing to sign a public release APK with debug keys"
+          echo "Verified: Gradle release-signing guard actively blocks debug-signed public releases."
+
+      - name: Preview release notes & audit signing secrets readiness
+        env:
+          PREVIEW_TAG: ${{ needs.verify.outputs.tag }}
+          VERSION_NAME: ${{ needs.verify.outputs.version_name }}
+          BUILD_NUMBER: ${{ needs.verify.outputs.build_number }}
+          HAS_KEYSTORE: ${{ secrets.ANDROID_KEYSTORE_BASE64 != '' }}
+          HAS_STORE_PW: ${{ secrets.ANDROID_KEYSTORE_PASSWORD != '' }}
+          HAS_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS != '' }}
+          HAS_KEY_PW: ${{ secrets.ANDROID_KEY_PASSWORD != '' }}
+        run: |
+          node scripts/generate_release_notes.mjs \
+            --tag "$PREVIEW_TAG" \
+            --apk "afterglow-${PREVIEW_TAG}-android.apk" \
+            --sha256 "dry-run-validation-no-apk-published" \
+            --out "$RUNNER_TEMP/preview_notes.md"
+
+          {
+            echo "### Safe Dry-Run Release Validation Passed"
+            echo ""
+            echo "- **Preview Tag:** \`${PREVIEW_TAG}\` (\`versionName=${VERSION_NAME}\`, \`versionCode=${BUILD_NUMBER}\`)"
+            echo "- **GitHub Release Created:** \`No\` *(safe dry-run mode)*"
+            echo "- **Signing Secret \`ANDROID_KEYSTORE_BASE64\`:** \`${HAS_KEYSTORE}\`"
+            echo "- **Signing Secret \`ANDROID_KEYSTORE_PASSWORD\`:** \`${HAS_STORE_PW}\`"
+            echo "- **Signing Secret \`ANDROID_KEY_ALIAS\`:** \`${HAS_KEY_ALIAS}\`"
+            echo "- **Signing Secret \`ANDROID_KEY_PASSWORD\`:** \`${HAS_KEY_PW}\`"
+            echo ""
+            cat "$RUNNER_TEMP/preview_notes.md"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+  publish-release:
+    name: Build Signed APK & Publish GitHub Release
+    needs: verify
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Verify Android production signing secrets are configured
+        env:
+          KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          STORE_PW: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          KEY_PW: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          if [ -z "$KEYSTORE_B64" ] || [ -z "$STORE_PW" ] || [ -z "$KEY_ALIAS" ] || [ -z "$KEY_PW" ]; then
+            echo "::error::Missing Android production signing secrets. Configure ANDROID_KEYSTORE_BASE64, ANDROID_KEYSTORE_PASSWORD, ANDROID_KEY_ALIAS, and ANDROID_KEY_PASSWORD in GitHub Settings -> Secrets and variables -> Actions (see docs/RELEASE_AND_WEBSITE.md). Refusing to publish an unsigned or debug-signed APK."
+            exit 1
+          fi
+
+      - name: Set up Java 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '17'
+
+      - name: Install Flutter SDK
+        uses: subosito/flutter-action@v2
+        with:
+          flutter-version: '3.50.0'
+          channel: 'stable'
+          cache: true
+
+      - name: Set up Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Materialize production keystore in ephemeral runner storage
+        env:
+          KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+        run: |
+          KEYSTORE_FILE="$RUNNER_TEMP/afterglow-release.jks"
+          printf '%s' "$KEYSTORE_B64" | tr -d ' \t\r\n' | base64 -d > "$KEYSTORE_FILE"
+          chmod 600 "$KEYSTORE_FILE"
+
+      - name: Build signed Android release APK
+        env:
+          ORG_GRADLE_PROJECT_requireReleaseSigning: 'true'
+          AFTERGLOW_KEYSTORE_PATH: ${{ runner.temp }}/afterglow-release.jks
+          AFTERGLOW_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          AFTERGLOW_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          AFTERGLOW_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+          VERSION_NAME: ${{ needs.verify.outputs.version_name }}
+          BUILD_NUMBER: ${{ needs.verify.outputs.build_number }}
+        run: |
+          flutter build apk --release \
+            --build-name="$VERSION_NAME" \
+            --build-number="$BUILD_NUMBER"
+
+      - name: Verify production APK signature & generate SHA-256 checksum
+        id: artifact
+        env:
+          TAG: ${{ needs.verify.outputs.tag }}
+        run: |
+          RAW_APK="build/app/outputs/flutter-apk/app-release.apk"
+          FINAL_APK="afterglow-${TAG}-android.apk"
+          cp "$RAW_APK" "$FINAL_APK"
+
+          APKSIGNER_BIN=$(find "$ANDROID_HOME/build-tools" -name apksigner | sort -V | tail -n 1)
+          if [ -z "$APKSIGNER_BIN" ]; then
+            echo "::error::apksigner not found in ANDROID_HOME/build-tools"
+            exit 1
+          fi
+
+          CERT_INFO=$("$APKSIGNER_BIN" verify --print-certs "$FINAL_APK")
+          echo "$CERT_INFO"
+          if echo "$CERT_INFO" | grep -qi "CN=Android Debug"; then
+            echo "::error::Release APK is signed with the Android Debug certificate! Aborting publication."
+            exit 1
+          fi
+
+          sha256sum "$FINAL_APK" > "${FINAL_APK}.sha256"
+          SHA256_HEX=$(awk '{print $1}' "${FINAL_APK}.sha256")
+          APK_BYTES=$(stat -c%s "$FINAL_APK")
+
+          {
+            echo "apk_file=$FINAL_APK"
+            echo "sha_file=${FINAL_APK}.sha256"
+            echo "sha256=$SHA256_HEX"
+            echo "apk_bytes=$APK_BYTES"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Generate structured release notes
+        env:
+          TAG: ${{ needs.verify.outputs.tag }}
+          APK_FILE: ${{ steps.artifact.outputs.apk_file }}
+          APK_BYTES: ${{ steps.artifact.outputs.apk_bytes }}
+          SHA256_HEX: ${{ steps.artifact.outputs.sha256 }}
+        run: |
+          node scripts/generate_release_notes.mjs \
+            --tag "$TAG" \
+            --apk "$APK_FILE" \
+            --apk-size "$APK_BYTES" \
+            --sha256 "$SHA256_HEX" \
+            --out "$RUNNER_TEMP/release_notes.md"
+
+      - name: Publish GitHub Release with signed APK & SHA-256 assets
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ needs.verify.outputs.tag }}
+          IS_STABLE: ${{ needs.verify.outputs.is_stable }}
+          APK_FILE: ${{ steps.artifact.outputs.apk_file }}
+          SHA_FILE: ${{ steps.artifact.outputs.sha_file }}
+        run: |
+          PRERELEASE_ARGS=()
+          if [ "$IS_STABLE" != "true" ]; then
+            PRERELEASE_ARGS+=(--prerelease)
+          else
+            PRERELEASE_ARGS+=(--latest)
+          fi
+
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" "$APK_FILE" "$SHA_FILE" --clobber
+            gh release edit "$TAG" \
+              --title "Afterglow ${TAG}" \
+              --notes-file "$RUNNER_TEMP/release_notes.md" \
+              --draft=false \
+              "${PRERELEASE_ARGS[@]}"
+          else
+            gh release create "$TAG" "$APK_FILE" "$SHA_FILE" \
+              --title "Afterglow ${TAG}" \
+              --notes-file "$RUNNER_TEMP/release_notes.md" \
+              "${PRERELEASE_ARGS[@]}"
+          fi
+
+      - name: Shred temporary keystore file
+        if: always()
+        run: rm -f "$RUNNER_TEMP/afterglow-release.jks"
+
+  update-website:
+    name: Refresh GitHub Pages Download Manifest
+    needs:
+      - verify
+      - publish-release
+    if: success() && needs.verify.outputs.is_stable == 'true'
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      pages: write
+      id-token: write
+    concurrency:
+      group: github-pages
+      cancel-in-progress: false
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Rebuild website with newly published stable release metadata
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+        run: node scripts/build_website.mjs
+
+      - name: Upload GitHub Pages artifact
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: website/dist
+
+      - name: Deploy updated website to GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v4

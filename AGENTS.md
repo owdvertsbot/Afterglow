@@ -93,3 +93,4 @@ Act as a **senior corporate frontend engineer, principal product designer, and i
 - [`docs/SECURITY_AND_PRIVACY.md`](docs/SECURITY_AND_PRIVACY.md) — Zero-Trust secrets, `RSA OAEP` + `AES-GCM` Keystore storage, RLS, & guarded sign-out
 - [`docs/TESTING_STRATEGY.md`](docs/TESTING_STRATEGY.md) — 6-layer testing trophy & milestone CI gates
 - [`docs/PLATFORM_STRATEGY.md`](docs/PLATFORM_STRATEGY.md) — Pragmatic Android-first execution & separate Web/Desktop considerations
+- [`docs/RELEASE_AND_WEBSITE.md`](docs/RELEASE_AND_WEBSITE.md) — Official GitHub Pages website (`website/`), Android production signing secrets, & SemVer (`vX.Y.Z`) GitHub Actions release pipeline *(never commit keystores/secrets, never publish debug APKs as stable releases, and never advertise unshipped roadmap features on the website)*

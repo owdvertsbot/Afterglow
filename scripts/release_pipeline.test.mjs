@@ -89,6 +89,8 @@ test('selectLatestStableRelease rejects drafts, pre-releases, pre-1.0 tags, and 
 });
 
 test('selectLatestStableRelease picks highest SemVer stable release and extracts APK URL, size, notes, and SHA-256', () => {
+  const olderSha =
+    '1111111111111111111111111111111111111111111111111111111111111111';
   const sampleSha =
     'a3f5c8e90123456789abcdef0123456789abcdef0123456789abcdef01234567';
   const releases = [
@@ -99,13 +101,22 @@ test('selectLatestStableRelease picks highest SemVer stable release and extracts
       prerelease: false,
       published_at: '2026-12-01T12:00:00Z',
       html_url: 'https://github.com/owdvertsbot/Afterglow/releases/tag/v1.0.0',
-      body: '## Afterglow v1.0.0\n- Initial stable release.\n',
+      body: `## Afterglow v1.0.0\n- Initial stable release.\n\nSHA-256: \`${olderSha}\`\n`,
       assets: [
         {
           name: 'afterglow-v1.0.0-android.apk',
           size: 24_117_248,
+          state: 'uploaded',
+          digest: `sha256:${olderSha}`,
           browser_download_url:
             'https://github.com/owdvertsbot/Afterglow/releases/download/v1.0.0/afterglow-v1.0.0-android.apk',
+        },
+        {
+          name: 'afterglow-v1.0.0-android.apk.sha256',
+          size: 96,
+          state: 'uploaded',
+          browser_download_url:
+            'https://github.com/owdvertsbot/Afterglow/releases/download/v1.0.0/afterglow-v1.0.0-android.apk.sha256',
         },
       ],
     },
@@ -127,12 +138,15 @@ test('selectLatestStableRelease picks highest SemVer stable release and extracts
         {
           name: 'afterglow-v1.1.0-android.apk',
           size: 26_214_400,
+          state: 'uploaded',
+          digest: `sha256:${sampleSha}`,
           browser_download_url:
             'https://github.com/owdvertsbot/Afterglow/releases/download/v1.1.0/afterglow-v1.1.0-android.apk',
         },
         {
           name: 'afterglow-v1.1.0-android.apk.sha256',
           size: 98,
+          state: 'uploaded',
           browser_download_url:
             'https://github.com/owdvertsbot/Afterglow/releases/download/v1.1.0/afterglow-v1.1.0-android.apk.sha256',
         },
@@ -198,8 +212,17 @@ test('buildWebsite produces valid static bundle in both pre-release and stable-r
             {
               name: 'afterglow-v1.0.0-android.apk',
               size: 23_068_672,
+              state: 'uploaded',
+              digest: `sha256:${sha}`,
               browser_download_url:
                 'https://github.com/owdvertsbot/Afterglow/releases/download/v1.0.0/afterglow-v1.0.0-android.apk',
+            },
+            {
+              name: 'afterglow-v1.0.0-android.apk.sha256',
+              size: 95,
+              state: 'uploaded',
+              browser_download_url:
+                'https://github.com/owdvertsbot/Afterglow/releases/download/v1.0.0/afterglow-v1.0.0-android.apk.sha256',
             },
           ],
         },
@@ -219,7 +242,7 @@ test('buildWebsite produces valid static bundle in both pre-release and stable-r
 
     // Verify early-development v0.2.1 release fixture resolves accurately with APK URL and SHA-256
     const v021FixturePath = join(tempRoot, 'releases-v021.json');
-    const v021Sha = '4900260080f3e3ef92eb4d14178668b92680d9229de8df26877fe85df2a4111c';
+    const v021Sha = 'c94370ab77713afa273a40607177d517ba81cf1c7bf5b9932c91d718da84e7de';
     writeFileSync(
       v021FixturePath,
       JSON.stringify([
@@ -234,10 +257,10 @@ test('buildWebsite produces valid static bundle in both pre-release and stable-r
           name: 'Afterglow v0.2.1',
           draft: false,
           prerelease: false,
-          published_at: '2026-11-30T06:00:00Z',
+          published_at: '2026-11-30T07:50:07Z',
           html_url: 'https://github.com/owdvertsbot/Afterglow/releases/tag/v0.2.1',
           body: [
-            '## Afterglow v0.2.1',
+            '## Afterglow v0.2.1 — Early Development Release',
             '- Local-first SQLite library, watchlist, half-star ratings, and viewing logs.',
             '',
             `| **SHA-256** | \`${v021Sha}\` |`,
@@ -246,12 +269,15 @@ test('buildWebsite produces valid static bundle in both pre-release and stable-r
             {
               name: 'afterglow-v0.2.1-android.apk',
               size: 64_203_271,
+              state: 'uploaded',
+              digest: `sha256:${v021Sha}`,
               browser_download_url:
                 'https://github.com/owdvertsbot/Afterglow/releases/download/v0.2.1/afterglow-v0.2.1-android.apk',
             },
             {
               name: 'afterglow-v0.2.1-android.apk.sha256',
-              size: 97,
+              size: 95,
+              state: 'uploaded',
               browser_download_url:
                 'https://github.com/owdvertsbot/Afterglow/releases/download/v0.2.1/afterglow-v0.2.1-android.apk.sha256',
             },
@@ -282,7 +308,114 @@ test('buildWebsite produces valid static bundle in both pre-release and stable-r
   }
 });
 
-test('android/app/build.gradle.kts enforces mandatory production signing without debug fallback', () => {
+test('selectLatestStableRelease rejects releases with missing, incomplete, or mismatched APK/checksum assets', () => {
+  const validSha = 'c94370ab77713afa273a40607177d517ba81cf1c7bf5b9932c91d718da84e7de';
+  const wrongSha = 'ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff';
+
+  const brokenReleases = [
+    // 1. Missing .sha256 companion asset
+    {
+      tag_name: 'v0.2.1',
+      draft: false,
+      prerelease: false,
+      body: `SHA-256: \`${validSha}\``,
+      assets: [
+        {
+          name: 'afterglow-v0.2.1-android.apk',
+          size: 64_203_271,
+          state: 'uploaded',
+          digest: `sha256:${validSha}`,
+          browser_download_url:
+            'https://github.com/owdvertsbot/Afterglow/releases/download/v0.2.1/afterglow-v0.2.1-android.apk',
+        },
+      ],
+    },
+    // 2. Zero-byte or un-uploaded APK asset
+    {
+      tag_name: 'v0.2.2',
+      draft: false,
+      prerelease: false,
+      body: `SHA-256: \`${validSha}\``,
+      assets: [
+        {
+          name: 'afterglow-v0.2.2-android.apk',
+          size: 64_203_271,
+          state: 'starter',
+          digest: `sha256:${validSha}`,
+          browser_download_url:
+            'https://github.com/owdvertsbot/Afterglow/releases/download/v0.2.2/afterglow-v0.2.2-android.apk',
+        },
+        {
+          name: 'afterglow-v0.2.2-android.apk.sha256',
+          size: 95,
+          state: 'uploaded',
+          browser_download_url:
+            'https://github.com/owdvertsbot/Afterglow/releases/download/v0.2.2/afterglow-v0.2.2-android.apk.sha256',
+        },
+      ],
+    },
+    // 3. Mismatched APK digest vs body/checksum file SHA-256
+    {
+      tag_name: 'v0.2.3',
+      draft: false,
+      prerelease: false,
+      body: `SHA-256: \`${wrongSha}\``,
+      assets: [
+        {
+          name: 'afterglow-v0.2.3-android.apk',
+          size: 64_203_271,
+          state: 'uploaded',
+          digest: `sha256:${validSha}`,
+          browser_download_url:
+            'https://github.com/owdvertsbot/Afterglow/releases/download/v0.2.3/afterglow-v0.2.3-android.apk',
+        },
+        {
+          name: 'afterglow-v0.2.3-android.apk.sha256',
+          size: 95,
+          state: 'uploaded',
+          browser_download_url:
+            'https://github.com/owdvertsbot/Afterglow/releases/download/v0.2.3/afterglow-v0.2.3-android.apk.sha256',
+        },
+      ],
+    },
+  ];
+
+  assert.equal(selectLatestStableRelease(brokenReleases), null);
+
+  // Also reject when live fetched .sha256 content is empty or malformed
+  const validShape = [
+    {
+      tag_name: 'v0.2.1',
+      draft: false,
+      prerelease: false,
+      assets: [
+        {
+          name: 'afterglow-v0.2.1-android.apk',
+          size: 64_203_271,
+          state: 'uploaded',
+          digest: `sha256:${validSha}`,
+          browser_download_url:
+            'https://github.com/owdvertsbot/Afterglow/releases/download/v0.2.1/afterglow-v0.2.1-android.apk',
+        },
+        {
+          name: 'afterglow-v0.2.1-android.apk.sha256',
+          size: 95,
+          state: 'uploaded',
+          browser_download_url:
+            'https://github.com/owdvertsbot/Afterglow/releases/download/v0.2.1/afterglow-v0.2.1-android.apk.sha256',
+        },
+      ],
+    },
+  ];
+  assert.equal(selectLatestStableRelease(validShape, { 'v0.2.1': '' }), null);
+  assert.equal(selectLatestStableRelease(validShape, { 'v0.2.1': `${wrongSha}  afterglow-v0.2.1-android.apk` }), null);
+  assert.equal(
+    selectLatestStableRelease(validShape, { 'v0.2.1': `${validSha}  afterglow-v0.2.1-android.apk` })?.sha256,
+    validSha,
+  );
+});
+
+test('android/app/build.gradle.kts and release-android.yml preserve signing & github-pages main-branch invariants', () => {
   const gradleKts = readFileSync(
     new URL('../android/app/build.gradle.kts', import.meta.url),
     'utf8',
@@ -294,10 +427,22 @@ test('android/app/build.gradle.kts enforces mandatory production signing without
   );
   assert.match(gradleKts, /VerifyReleaseProductionSigningTask/);
   assert.match(gradleKts, /CN=Android Debug/);
+
+  const releaseWorkflow = readFileSync(
+    new URL('../.github/workflows/release-android.yml', import.meta.url),
+    'utf8',
+  );
+  assert.doesNotMatch(
+    releaseWorkflow,
+    /environment:\s*\n\s*name:\s*github-pages/,
+    'Tag-triggered release workflow must delegate Pages deployment to main-branch deploy-website.yml',
+  );
+  assert.match(releaseWorkflow, /gh workflow run deploy-website\.yml --repo "\$REPO" --ref main/);
 });
 
 test('resolveReleaseUiLabels classifies no-release, early-development (v0.2.1), and stable (v1.0.0) accurately without misleading stable claims', async () => {
   const { resolveReleaseUiLabels } = await import('../website/src/app.js');
+  const sha = 'c94370ab77713afa273a40607177d517ba81cf1c7bf5b9932c91d718da84e7de';
 
   // 1. No published release
   const noneManifest = buildReleaseManifest({ releases: [] });
@@ -320,8 +465,17 @@ test('resolveReleaseUiLabels classifies no-release, early-development (v0.2.1), 
           {
             name: 'afterglow-v0.2.1-android.apk',
             size: 64_203_271,
+            state: 'uploaded',
+            digest: `sha256:${sha}`,
             browser_download_url:
               'https://github.com/owdvertsbot/Afterglow/releases/download/v0.2.1/afterglow-v0.2.1-android.apk',
+          },
+          {
+            name: 'afterglow-v0.2.1-android.apk.sha256',
+            size: 95,
+            state: 'uploaded',
+            browser_download_url:
+              'https://github.com/owdvertsbot/Afterglow/releases/download/v0.2.1/afterglow-v0.2.1-android.apk.sha256',
           },
         ],
       },
@@ -351,8 +505,17 @@ test('resolveReleaseUiLabels classifies no-release, early-development (v0.2.1), 
           {
             name: 'afterglow-v1.0.0-android.apk',
             size: 25_165_824,
+            state: 'uploaded',
+            digest: `sha256:${sha}`,
             browser_download_url:
               'https://github.com/owdvertsbot/Afterglow/releases/download/v1.0.0/afterglow-v1.0.0-android.apk',
+          },
+          {
+            name: 'afterglow-v1.0.0-android.apk.sha256',
+            size: 95,
+            state: 'uploaded',
+            browser_download_url:
+              'https://github.com/owdvertsbot/Afterglow/releases/download/v1.0.0/afterglow-v1.0.0-android.apk.sha256',
           },
         ],
       },

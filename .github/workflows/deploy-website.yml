@@ -47,7 +47,7 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GITHUB_REPOSITORY: ${{ github.repository }}
-        run: node scripts/build_website.mjs
+        run: node scripts/build_website.mjs --strict-remote
 
       - name: Upload GitHub Pages artifact
         uses: actions/upload-pages-artifact@v3

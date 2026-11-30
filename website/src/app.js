@@ -180,21 +180,45 @@ function parseLiveReleasesPayload(releases) {
     const assets = Array.isArray(rel.assets) ? rel.assets : [];
     const apk = assets.find((a) => {
       const name = String(a?.name || '').toLowerCase();
+      const url = String(a?.browser_download_url || '');
       return (
         name.endsWith('.apk') &&
         !name.includes('debug') &&
         !name.includes('unsigned') &&
-        Boolean(a?.browser_download_url)
+        typeof a?.size === 'number' &&
+        a.size > 0 &&
+        (a?.state === undefined || a.state === 'uploaded') &&
+        url.startsWith('https://github.com/')
       );
     });
     if (!apk) continue;
+
+    const shaAsset = assets.find((a) => {
+      const name = String(a?.name || '');
+      const url = String(a?.browser_download_url || '');
+      return (
+        (name === `${apk.name}.sha256` || name.toLowerCase().endsWith('.sha256')) &&
+        typeof a?.size === 'number' &&
+        a.size > 0 &&
+        (a?.state === undefined || a.state === 'uploaded') &&
+        url.startsWith('https://github.com/')
+      );
+    });
+    if (!shaAsset) continue;
 
     const majorNum = Number.parseInt(match[1], 10);
     const minorNum = Number.parseInt(match[2], 10);
     const patchNum = Number.parseInt(match[3], 10);
     if (majorNum === 0 && minorNum === 0 && patchNum === 0) continue;
 
-    const shaMatch = SHA256_RE.exec(String(rel.body || ''));
+    const digestMatch = /^sha256:([a-fA-F0-9]{64})$/.exec(String(apk.digest || '').trim());
+    const digestSha = digestMatch ? digestMatch[1].toLowerCase() : null;
+    const bodyMatch = SHA256_RE.exec(String(rel.body || ''));
+    const bodySha = bodyMatch ? bodyMatch[1].toLowerCase() : null;
+    if (digestSha && bodySha && digestSha !== bodySha) continue;
+    const sha256 = digestSha || bodySha;
+    if (!sha256) continue;
+
     valid.push({
       major: majorNum,
       minor: minorNum,
@@ -207,7 +231,7 @@ function parseLiveReleasesPayload(releases) {
       apkName: apk.name,
       apkUrl: apk.browser_download_url,
       apkSizeHuman: formatBytes(apk.size),
-      sha256: shaMatch ? shaMatch[1].toLowerCase() : null,
+      sha256,
       releaseUrl: rel.html_url || null,
       releaseNotes: extractBullets(rel.body),
     });

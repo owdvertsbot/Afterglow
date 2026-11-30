@@ -15,7 +15,7 @@ import {
 } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { buildReleaseManifest, selectLatestStableRelease } from './release_lib.mjs';
+import { buildReleaseManifest } from './release_lib.mjs';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = resolve(__dirname, '..');
@@ -88,6 +88,10 @@ function parseArgs(argv) {
       args.offline = true;
       continue;
     }
+    if (key === '--strict-remote') {
+      args.strictRemote = true;
+      continue;
+    }
     if (key.startsWith('--')) {
       args[key.slice(2)] = argv[i + 1] ?? '';
       i += 1;
@@ -111,21 +115,25 @@ async function fetchJson(url, token) {
   return response.json();
 }
 
-async function fetchText(url, token) {
-  const headers = {
-    'User-Agent': 'afterglow-website-builder/1.0',
-  };
-  if (token) {
-    headers.Authorization = `Bearer ${token}`;
-  }
-  const response = await fetch(url, { headers });
+async function fetchPublicText(url) {
+  const response = await fetch(url, {
+    headers: {
+      'User-Agent': 'afterglow-website-builder/1.0',
+    },
+  });
   if (!response.ok) {
     return '';
   }
   return response.text();
 }
 
-async function loadReleases({ repoOwner, repoName, releasesJsonPath, offline }) {
+async function loadReleases({
+  repoOwner,
+  repoName,
+  releasesJsonPath,
+  offline,
+  strictRemote = false,
+}) {
   if (releasesJsonPath) {
     const raw = readFileSync(resolve(releasesJsonPath), 'utf8');
     const parsed = JSON.parse(raw);
@@ -140,12 +148,26 @@ async function loadReleases({ repoOwner, repoName, releasesJsonPath, offline }) 
   try {
     const releases = await fetchJson(apiUrl, token);
     const sha256ByTag = {};
-    const candidate = selectLatestStableRelease(releases);
-    if (candidate?.sha256Url && !candidate.sha256) {
-      sha256ByTag[candidate.tag] = await fetchText(candidate.sha256Url, token);
+    for (const rel of Array.isArray(releases) ? releases : []) {
+      if (!rel || rel.draft === true || rel.prerelease === true) continue;
+      const tag = String(rel.tag_name ?? '').trim();
+      const assets = Array.isArray(rel.assets) ? rel.assets : [];
+      const shaAsset = assets.find(
+        (a) =>
+          typeof a?.name === 'string' &&
+          a.name.toLowerCase().endsWith('.sha256') &&
+          typeof a?.browser_download_url === 'string' &&
+          a.browser_download_url.startsWith('https://github.com/'),
+      );
+      if (tag && shaAsset) {
+        sha256ByTag[tag] = await fetchPublicText(shaAsset.browser_download_url);
+      }
     }
     return { releases, sha256ByTag };
   } catch (err) {
+    if (strictRemote) {
+      throw err;
+    }
     console.warn(
       `[build_website] Warning: could not query live GitHub Releases (${err.message}); falling back to empty release list.`,
     );
@@ -208,6 +230,7 @@ export async function buildWebsite({
   repoName = 'Afterglow',
   releasesJsonPath = '',
   offline = false,
+  strictRemote = false,
   nowIso,
 } = {}) {
   rmSync(outDir, { recursive: true, force: true });
@@ -232,6 +255,7 @@ export async function buildWebsite({
     repoName,
     releasesJsonPath,
     offline,
+    strictRemote,
   });
 
   const manifest = buildReleaseManifest({
@@ -269,6 +293,7 @@ if (resolve(process.argv[1] ?? '') === fileURLToPath(import.meta.url)) {
     repoName: args.repo || name || 'Afterglow',
     releasesJsonPath: args['releases-json'] || '',
     offline: Boolean(args.offline),
+    strictRemote: Boolean(args.strictRemote),
   });
 
   console.log(

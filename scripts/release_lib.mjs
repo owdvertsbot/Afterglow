@@ -120,18 +120,57 @@ export function extractSha256(text, apkName = '') {
   return fallback ? fallback[1].toLowerCase() : null;
 }
 
+function isValidGitHubHttpsUrl(url) {
+  if (typeof url !== 'string' || !url.startsWith('https://github.com/')) {
+    return false;
+  }
+  try {
+    const parsed = new URL(url);
+    return parsed.protocol === 'https:' && parsed.hostname === 'github.com';
+  } catch {
+    return false;
+  }
+}
+
+function extractAssetDigestSha256(asset) {
+  if (typeof asset?.digest !== 'string') return null;
+  const match = /^sha256:([a-fA-F0-9]{64})$/.exec(asset.digest.trim());
+  return match ? match[1].toLowerCase() : null;
+}
+
 function isSafeProductionApkAsset(asset) {
   if (!asset || typeof asset.name !== 'string') return false;
   const lower = asset.name.toLowerCase();
   if (!lower.endsWith('.apk')) return false;
-  // Never distribute debug or unsigned APKs as official stable downloads.
+  // Never distribute debug or unsigned APKs as official downloads.
   if (lower.includes('debug') || lower.includes('unsigned')) return false;
-  return Boolean(asset.browser_download_url);
+  if (typeof asset.size !== 'number' || !Number.isFinite(asset.size) || asset.size <= 0) {
+    return false;
+  }
+  if (asset.state !== undefined && asset.state !== 'uploaded') {
+    return false;
+  }
+  return isValidGitHubHttpsUrl(asset.browser_download_url);
+}
+
+function isValidSha256Asset(asset, apkName) {
+  if (!asset || typeof asset.name !== 'string') return false;
+  const matchesName =
+    asset.name === `${apkName}.sha256` || asset.name.toLowerCase().endsWith('.sha256');
+  if (!matchesName) return false;
+  if (typeof asset.size !== 'number' || !Number.isFinite(asset.size) || asset.size <= 0) {
+    return false;
+  }
+  if (asset.state !== undefined && asset.state !== 'uploaded') {
+    return false;
+  }
+  return isValidGitHubHttpsUrl(asset.browser_download_url);
 }
 
 /**
- * Selects the highest published, non-draft, non-prerelease stable release
- * (`vX.Y.Z` with `X >= 1`) that carries a signed production `.apk` asset.
+ * Selects the highest published, non-draft, non-prerelease release (`vX.Y.Z`)
+ * that carries both a verified signed production `.apk` asset and a valid,
+ * consistent `.sha256` checksum asset.
  */
 export function selectLatestStableRelease(releases, sha256ByTag = {}) {
   if (!Array.isArray(releases) || releases.length === 0) {
@@ -158,17 +197,31 @@ export function selectLatestStableRelease(releases, sha256ByTag = {}) {
       continue;
     }
 
-    const shaAsset = assets.find(
-      (a) =>
-        typeof a?.name === 'string' &&
-        (a.name === `${apkAsset.name}.sha256` ||
-          a.name.toLowerCase().endsWith('.sha256')),
-    );
+    const shaAsset = assets.find((a) => isValidSha256Asset(a, apkAsset.name));
+    if (!shaAsset) {
+      continue;
+    }
 
-    const externalShaText = sha256ByTag[rawTag] ?? '';
-    const sha256 =
-      extractSha256(externalShaText, apkAsset.name) ??
-      extractSha256(String(rel.body ?? ''), apkAsset.name);
+    const hasFetchedShaEntry = Object.prototype.hasOwnProperty.call(sha256ByTag, rawTag);
+    const fetchedSha = hasFetchedShaEntry
+      ? extractSha256(String(sha256ByTag[rawTag] ?? ''), apkAsset.name)
+      : null;
+    if (hasFetchedShaEntry && !fetchedSha) {
+      // Fetched .sha256 asset was empty, unreachable, or malformed.
+      continue;
+    }
+
+    const bodySha = extractSha256(String(rel.body ?? ''), apkAsset.name);
+    const assetDigestSha = extractAssetDigestSha256(apkAsset);
+    const sha256 = fetchedSha ?? assetDigestSha ?? bodySha;
+    if (!sha256) {
+      continue;
+    }
+
+    // Reject if any two present SHA-256 sources disagree.
+    if (fetchedSha && bodySha && fetchedSha !== bodySha) continue;
+    if (fetchedSha && assetDigestSha && fetchedSha !== assetDigestSha) continue;
+    if (bodySha && assetDigestSha && bodySha !== assetDigestSha) continue;
 
     const publishedAt = rel.published_at ?? rel.created_at ?? null;
 
@@ -185,14 +238,11 @@ export function selectLatestStableRelease(releases, sha256ByTag = {}) {
       publishedDateHuman: formatDateHuman(publishedAt),
       apkName: apkAsset.name,
       apkUrl: apkAsset.browser_download_url,
-      apkSizeBytes:
-        typeof apkAsset.size === 'number' ? apkAsset.size : null,
+      apkSizeBytes: apkAsset.size,
       apkSizeHuman: formatBytesHuman(apkAsset.size),
       sha256,
-      sha256Url: shaAsset?.browser_download_url ?? null,
-      releaseUrl:
-        rel.html_url ??
-        null,
+      sha256Url: shaAsset.browser_download_url,
+      releaseUrl: rel.html_url ?? null,
       releaseNotes: cleanReleaseNotes(String(rel.body ?? '')),
     });
   }

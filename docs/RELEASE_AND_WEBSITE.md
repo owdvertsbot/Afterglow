@@ -133,7 +133,7 @@ git push origin v1.0.0
 What happens automatically on GitHub Actions (`Release Android APK`):
 1. **`verify` job:** Runs `dart format --output=none --set-exit-if-changed .`, `flutter analyze --fatal-infos --fatal-warnings`, `flutter test`, and `node --test scripts/release_pipeline.test.mjs`. If any check fails, the pipeline halts immediately.
 2. **`publish-release` job:** Decodes the signing keystore in ephemeral runner memory, builds `afterglow-v1.0.0-android.apk`, verifies with `apksigner` that the certificate is **not** `CN=Android Debug` and matches `71:9A:8D:CD:...`, computes `afterglow-v1.0.0-android.apk.sha256`, generates Markdown release notes from commit history since the previous release tag, publishes the GitHub Release, and deletes the temporary keystore file.
-3. **`update-website` job:** Runs `node scripts/build_website.mjs` against the newly published GitHub Release and deploys the updated `release-manifest.json` + static bundle to `https://owdvertsbot.github.io/Afterglow/`.
+3. **`update-website` job:** Dispatches [`deploy-website.yml`](../.github/workflows/deploy-website.yml) on the authorized `main` branch and awaits its completion, keeping the `github-pages` environment strictly restricted to `main` while deploying the updated `release-manifest.json` + static bundle to `https://owdvertsbot.github.io/Afterglow/`.
 
 ---
 

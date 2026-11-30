@@ -330,34 +330,38 @@ jobs:
     runs-on: ubuntu-24.04
     permissions:
       contents: read
-      pages: write
-      id-token: write
-    concurrency:
-      group: github-pages
-      cancel-in-progress: false
-    environment:
-      name: github-pages
-      url: ${{ steps.deployment.outputs.page_url }}
+      actions: write
     steps:
-      - name: Checkout repository
-        uses: actions/checkout@v4
-
-      - name: Set up Node.js 22
-        uses: actions/setup-node@v4
-        with:
-          node-version: '22'
-
-      - name: Rebuild website with newly published stable release metadata
+      - name: Dispatch & verify official website deployment on authorized main branch
         env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          GITHUB_REPOSITORY: ${{ github.repository }}
-        run: node scripts/build_website.mjs
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPO: ${{ github.repository }}
+          RELEASE_TAG: ${{ needs.verify.outputs.tag }}
+        run: |
+          START_TS=$(date -u +"%Y-%m-%dT%H:%M:%SZ")
+          echo "Dispatching deploy-website.yml on 'main' for published release ${RELEASE_TAG} (start=${START_TS})..."
+          gh workflow run deploy-website.yml --repo "$REPO" --ref main
 
-      - name: Upload GitHub Pages artifact
-        uses: actions/upload-pages-artifact@v3
-        with:
-          path: website/dist
+          PAGES_RUN_ID=""
+          for _ in $(seq 1 15); do
+            sleep 3
+            PAGES_RUN_ID=$(gh run list \
+              --repo "$REPO" \
+              --workflow deploy-website.yml \
+              --branch main \
+              --event workflow_dispatch \
+              --limit 5 \
+              --json databaseId,createdAt \
+              --jq "[.[] | select(.createdAt >= \"${START_TS}\")][0].databaseId // empty")
+            if [ -n "$PAGES_RUN_ID" ]; then
+              break
+            fi
+          done
 
-      - name: Deploy updated website to GitHub Pages
-        id: deployment
-        uses: actions/deploy-pages@v4
+          if [ -z "$PAGES_RUN_ID" ]; then
+            echo "::error::Timed out waiting for deploy-website.yml workflow_dispatch run on main."
+            exit 1
+          fi
+
+          echo "Monitoring main-branch Pages deployment run ${PAGES_RUN_ID}..."
+          gh run watch "$PAGES_RUN_ID" --repo "$REPO" --exit-status

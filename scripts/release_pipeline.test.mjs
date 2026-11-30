@@ -295,3 +295,75 @@ test('android/app/build.gradle.kts enforces mandatory production signing without
   assert.match(gradleKts, /VerifyReleaseProductionSigningTask/);
   assert.match(gradleKts, /CN=Android Debug/);
 });
+
+test('resolveReleaseUiLabels classifies no-release, early-development (v0.2.1), and stable (v1.0.0) accurately without misleading stable claims', async () => {
+  const { resolveReleaseUiLabels } = await import('../website/src/app.js');
+
+  // 1. No published release
+  const noneManifest = buildReleaseManifest({ releases: [] });
+  const noneLabels = resolveReleaseUiLabels(noneManifest.latestRelease);
+  assert.equal(noneLabels.badgeState, 'pre-release');
+  assert.equal(noneLabels.badgeText, 'Pre-1.0 Development · No Published Release Yet');
+  assert.equal(noneLabels.specVersionLabel, 'Latest Release Version');
+  assert.equal(noneLabels.footerVersionText, 'Pre-1.0 MVP');
+
+  // 2. Early-development release (v0.2.1)
+  const v021Manifest = buildReleaseManifest({
+    releases: [
+      {
+        tag_name: 'v0.2.1',
+        name: 'Afterglow v0.2.1',
+        draft: false,
+        prerelease: false,
+        published_at: '2026-11-30T07:00:00Z',
+        assets: [
+          {
+            name: 'afterglow-v0.2.1-android.apk',
+            size: 64_203_271,
+            browser_download_url:
+              'https://github.com/owdvertsbot/Afterglow/releases/download/v0.2.1/afterglow-v0.2.1-android.apk',
+          },
+        ],
+      },
+    ],
+  });
+  const v021Labels = resolveReleaseUiLabels(v021Manifest.latestRelease);
+  assert.equal(v021Labels.isEarlyDev, true);
+  assert.equal(v021Labels.badgeState, 'pre-release');
+  assert.equal(v021Labels.badgeText, 'Early Development Release · v0.2.1');
+  assert.equal(v021Labels.heroVersionPill, 'Early Release v0.2.1');
+  assert.equal(v021Labels.specVersionLabel, 'Latest Early Release');
+  assert.equal(v021Labels.versionValueText, '0.2.1 (Early Dev)');
+  assert.equal(v021Labels.footerVersionText, 'Latest Early Release v0.2.1');
+  assert.doesNotMatch(v021Labels.footerVersionText, /Stable/i);
+  assert.doesNotMatch(v021Labels.specVersionLabel, /Stable/i);
+
+  // 3. Stable release (v1.0.0)
+  const v100Manifest = buildReleaseManifest({
+    releases: [
+      {
+        tag_name: 'v1.0.0',
+        name: 'Afterglow v1.0.0',
+        draft: false,
+        prerelease: false,
+        published_at: '2026-12-15T12:00:00Z',
+        assets: [
+          {
+            name: 'afterglow-v1.0.0-android.apk',
+            size: 25_165_824,
+            browser_download_url:
+              'https://github.com/owdvertsbot/Afterglow/releases/download/v1.0.0/afterglow-v1.0.0-android.apk',
+          },
+        ],
+      },
+    ],
+  });
+  const v100Labels = resolveReleaseUiLabels(v100Manifest.latestRelease);
+  assert.equal(v100Labels.isEarlyDev, false);
+  assert.equal(v100Labels.badgeState, 'stable');
+  assert.equal(v100Labels.badgeText, 'Latest Stable Release · v1.0.0');
+  assert.equal(v100Labels.heroVersionPill, 'Latest Stable v1.0.0');
+  assert.equal(v100Labels.specVersionLabel, 'Latest Stable Version');
+  assert.equal(v100Labels.versionValueText, '1.0.0');
+  assert.equal(v100Labels.footerVersionText, 'Latest Stable v1.0.0');
+});

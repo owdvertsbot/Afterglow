@@ -223,7 +223,38 @@ function parseLiveReleasesPayload(releases) {
   return valid[0];
 }
 
-function renderManifestState(manifest) {
+export function resolveReleaseUiLabels(latest) {
+  if (!latest) {
+    return {
+      badgeState: 'pre-release',
+      badgeText: 'Pre-1.0 Development · No Published Release Yet',
+      specVersionLabel: 'Latest Release Version',
+      footerVersionText: 'Pre-1.0 MVP',
+    };
+  }
+
+  const isEarlyDev = latest.isEarlyDevelopment === true;
+  return {
+    isEarlyDev,
+    badgeState: isEarlyDev ? 'pre-release' : 'stable',
+    badgeText: isEarlyDev
+      ? `Early Development Release · ${latest.tag}`
+      : `Latest Stable Release · ${latest.tag}`,
+    heroVersionPill: isEarlyDev
+      ? `Early Release ${latest.tag}`
+      : `Latest Stable ${latest.tag}`,
+    specVersionLabel: isEarlyDev ? 'Latest Early Release' : 'Latest Stable Version',
+    versionValueText: isEarlyDev ? `${latest.version} (Early Dev)` : latest.version,
+    footerVersionText: isEarlyDev
+      ? `Latest Early Release ${latest.tag}`
+      : `Latest Stable ${latest.tag}`,
+    descriptionText: isEarlyDev
+      ? 'Official production-signed early development APK built via GitHub Actions (Milestones 1–2.1: Ultraviolet Cinema design system, local SQLite library, watchlist, half-star ratings, and flexible viewing history).'
+      : 'Official signed production Android APK built from verified source via GitHub Actions. Installs cleanly and preserves your local library across updates.',
+  };
+}
+
+export function renderManifestState(manifest) {
   if (!manifest) return;
 
   const minAndroidEl = document.getElementById('release-min-android');
@@ -240,7 +271,9 @@ function renderManifestState(manifest) {
     }
   }
 
-  const latest = manifest.latestRelease;
+  const latest = manifest.hasStableRelease ? manifest.latestRelease : null;
+  const labels = resolveReleaseUiLabels(latest);
+
   const badge = document.getElementById('release-status-badge');
   const badgeText = document.getElementById('release-status-text');
   const titleEl = document.getElementById('download-release-title');
@@ -249,6 +282,7 @@ function renderManifestState(manifest) {
   const downloadLabel = document.getElementById('apk-download-btn-label');
   const heroDownloadLabel = document.getElementById('hero-download-label');
   const heroVersionPill = document.getElementById('hero-version-pill');
+  const versionLabelEl = document.getElementById('release-version-label');
   const versionEl = document.getElementById('release-version');
   const dateEl = document.getElementById('release-date');
   const sizeEl = document.getElementById('release-size');
@@ -257,9 +291,12 @@ function renderManifestState(manifest) {
   const copyBtn = document.getElementById('copy-sha256-btn');
   const footerVersion = document.getElementById('footer-release-version');
 
-  if (!manifest.hasStableRelease || !latest) {
-    badge?.setAttribute('data-state', 'pre-release');
-    if (badgeText) badgeText.textContent = 'Pre-1.0 Development · No Published Release Yet';
+  badge?.setAttribute('data-state', labels.badgeState);
+  if (badgeText) badgeText.textContent = labels.badgeText;
+  if (versionLabelEl) versionLabelEl.textContent = labels.specVersionLabel;
+  if (footerVersion) footerVersion.textContent = labels.footerVersionText;
+
+  if (!latest) {
     if (descEl && manifest.statusMessage) descEl.textContent = manifest.statusMessage;
     if (downloadBtn) {
       downloadBtn.classList.add('btn-disabled');
@@ -269,22 +306,11 @@ function renderManifestState(manifest) {
     return;
   }
 
-  const isEarlyDev =
-    latest.isEarlyDevelopment === true || String(latest.version || '').startsWith('0.');
-
-  badge?.setAttribute('data-state', isEarlyDev ? 'pre-release' : 'stable');
-  if (badgeText) {
-    badgeText.textContent = isEarlyDev
-      ? `Early Development Release · ${latest.tag}`
-      : `Latest Stable Release · ${latest.tag}`;
-  }
   if (titleEl) {
     titleEl.textContent = `Afterglow ${latest.version} for Android`;
   }
   if (descEl) {
-    descEl.textContent = isEarlyDev
-      ? 'Official production-signed early development APK built via GitHub Actions (Milestones 1–2.1: Ultraviolet Cinema design system, local SQLite library, watchlist, half-star ratings, and flexible viewing history).'
-      : 'Official signed production Android APK built from verified source via GitHub Actions. Installs cleanly and preserves your local library across updates.';
+    descEl.textContent = labels.descriptionText;
   }
   if (downloadBtn && latest.apkUrl) {
     downloadBtn.setAttribute('href', latest.apkUrl);
@@ -300,23 +326,16 @@ function renderManifestState(manifest) {
     heroDownloadLabel.textContent = `Download for Android (${latest.tag})`;
   }
   if (heroVersionPill) {
-    heroVersionPill.textContent = isEarlyDev
-      ? `Early Release ${latest.tag}`
-      : `Latest Stable ${latest.tag}`;
+    heroVersionPill.textContent = labels.heroVersionPill;
   }
   if (versionEl) {
-    versionEl.textContent = isEarlyDev
-      ? `${latest.version} (Early Dev)`
-      : latest.version;
+    versionEl.textContent = labels.versionValueText;
   }
   if (dateEl) {
     dateEl.textContent = latest.publishedDateHuman || 'Published';
   }
   if (sizeEl) {
     sizeEl.textContent = latest.apkSizeHuman || 'Verified on GitHub';
-  }
-  if (footerVersion) {
-    footerVersion.textContent = `Latest Stable ${latest.tag}`;
   }
 
   if (notesList && Array.isArray(latest.releaseNotes) && latest.releaseNotes.length > 0) {
@@ -374,7 +393,7 @@ async function hydrateReleaseMetadata() {
     // Keep clean HTML fallback if local fetch is unavailable.
   }
 
-  // Optional live check against GitHub Releases API so a brand-new stable release
+  // Optional live check against GitHub Releases API so a brand-new official release
   // becomes downloadable even while the Pages deployment job is finishing.
   const repoSlug = manifest?.repository || 'owdvertsbot/Afterglow';
   try {
@@ -401,7 +420,9 @@ async function hydrateReleaseMetadata() {
   }
 }
 
-initTheme();
-initScreenshotShowcase();
-initShaCopyButton();
-hydrateReleaseMetadata();
+if (typeof document !== 'undefined') {
+  initTheme();
+  initScreenshotShowcase();
+  initShaCopyButton();
+  hydrateReleaseMetadata();
+}

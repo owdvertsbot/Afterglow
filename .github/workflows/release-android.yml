@@ -114,16 +114,16 @@ jobs:
       - name: Verify Gradle refuses unsigned/debug-signed public release builds
         run: |
           set +e
-          OUTPUT=$(ORG_GRADLE_PROJECT_requireReleaseSigning=true flutter build apk --release 2>&1)
+          OUTPUT=$(flutter build apk --release 2>&1)
           STATUS=$?
           set -e
           echo "$OUTPUT"
           if [ "$STATUS" -eq 0 ]; then
-            echo "::error::Expected Gradle -PrequireReleaseSigning=true guard to block unconfigured signing!"
+            echo "::error::Expected unconditional Gradle release signing guard to block unconfigured signing!"
             exit 1
           fi
           echo "$OUTPUT" | grep -q "Refusing to sign a public release APK with debug keys"
-          echo "Verified: Gradle release-signing guard actively blocks debug-signed public releases."
+          echo "Verified: Gradle release-signing guard unconditionally blocks debug-signed or unconfigured release builds."
 
       - name: Verify GitHub Actions keystore secret & certificate SHA-256 without exposing secrets
         env:

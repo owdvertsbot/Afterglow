@@ -216,7 +216,82 @@ test('buildWebsite produces valid static bundle in both pre-release and stable-r
     assert.equal(populatedManifest.latestRelease.tag, 'v1.0.0');
     assert.equal(populatedManifest.latestRelease.apkSizeHuman, '22.0 MB');
     assert.equal(populatedManifest.latestRelease.sha256, sha);
+
+    // Verify early-development v0.2.1 release fixture resolves accurately with APK URL and SHA-256
+    const v021FixturePath = join(tempRoot, 'releases-v021.json');
+    const v021Sha = '4900260080f3e3ef92eb4d14178668b92680d9229de8df26877fe85df2a4111c';
+    writeFileSync(
+      v021FixturePath,
+      JSON.stringify([
+        {
+          tag_name: 'v0.1.0-m1',
+          draft: true,
+          prerelease: false,
+          assets: [],
+        },
+        {
+          tag_name: 'v0.2.1',
+          name: 'Afterglow v0.2.1',
+          draft: false,
+          prerelease: false,
+          published_at: '2026-11-30T06:00:00Z',
+          html_url: 'https://github.com/owdvertsbot/Afterglow/releases/tag/v0.2.1',
+          body: [
+            '## Afterglow v0.2.1',
+            '- Local-first SQLite library, watchlist, half-star ratings, and viewing logs.',
+            '',
+            `| **SHA-256** | \`${v021Sha}\` |`,
+          ].join('\n'),
+          assets: [
+            {
+              name: 'afterglow-v0.2.1-android.apk',
+              size: 64_203_271,
+              browser_download_url:
+                'https://github.com/owdvertsbot/Afterglow/releases/download/v0.2.1/afterglow-v0.2.1-android.apk',
+            },
+            {
+              name: 'afterglow-v0.2.1-android.apk.sha256',
+              size: 97,
+              browser_download_url:
+                'https://github.com/owdvertsbot/Afterglow/releases/download/v0.2.1/afterglow-v0.2.1-android.apk.sha256',
+            },
+          ],
+        },
+      ]),
+      'utf8',
+    );
+
+    const outV021 = join(tempRoot, 'dist-v021');
+    const v021Manifest = await buildWebsite({
+      outDir: outV021,
+      releasesJsonPath: v021FixturePath,
+    });
+    assert.equal(v021Manifest.hasStableRelease, true);
+    assert.equal(v021Manifest.latestRelease.tag, 'v0.2.1');
+    assert.equal(v021Manifest.latestRelease.version, '0.2.1');
+    assert.equal(v021Manifest.latestRelease.buildNumber, 2010);
+    assert.equal(v021Manifest.latestRelease.isEarlyDevelopment, true);
+    assert.equal(
+      v021Manifest.latestRelease.apkUrl,
+      'https://github.com/owdvertsbot/Afterglow/releases/download/v0.2.1/afterglow-v0.2.1-android.apk',
+    );
+    assert.equal(v021Manifest.latestRelease.apkSizeHuman, '61.2 MB');
+    assert.equal(v021Manifest.latestRelease.sha256, v021Sha);
   } finally {
     rmSync(tempRoot, { recursive: true, force: true });
   }
+});
+
+test('android/app/build.gradle.kts enforces mandatory production signing without debug fallback', () => {
+  const gradleKts = readFileSync(
+    new URL('../android/app/build.gradle.kts', import.meta.url),
+    'utf8',
+  );
+  assert.doesNotMatch(
+    gradleKts,
+    /signingConfigs\.getByName\(\s*"debug"\s*\)/,
+    'Release build configuration must never fall back to the debug signingConfig',
+  );
+  assert.match(gradleKts, /VerifyReleaseProductionSigningTask/);
+  assert.match(gradleKts, /CN=Android Debug/);
 });

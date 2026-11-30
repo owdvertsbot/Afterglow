@@ -50,8 +50,8 @@ flowchart LR
 
 **Critical Security Rules:**
 - **Never** commit `.jks` / `.keystore` files, `android/key.properties`, or passwords to Git (`.gitignore` blocks them).
-- **Never** lose or rotate your production keystore lightly: Android requires updates installed over an existing APK (`app.afterglow.afterglow`) to share the **exact same signing certificate** (`71:9A:8D:CD:...`). Keep your private Google Drive Signing Vault backup (`Afterglow Production Signing Vault (KEEP PRIVATE)`) and offline password-manager copy safe.
-- Both [`android/app/build.gradle.kts`](../android/app/build.gradle.kts) (`-PrequireReleaseSigning=true`) and [`release-android.yml`](../.github/workflows/release-android.yml) (`apksigner` certificate SHA-256 fingerprint check) **refuse** to publish debug-signed, unsigned, or mismatched-key APKs.
+- **Never** lose or rotate your production keystore lightly: Android requires updates installed over an existing APK (`app.afterglow.afterglow`) to share the **exact same signing certificate** (`71:9A:8D:CD:...`). Keep your private Google Drive Signing Vault backup (`Afterglow Production Signing Vault (KEEP PRIVATE)`) and **separately stored** offline password-manager entry safe (never store actual passwords inside the same folder as the keystore).
+- Both [`android/app/build.gradle.kts`](../android/app/build.gradle.kts) (`verifyReleaseProductionSigning` task + zero debug fallback on `buildTypes.release`) and [`release-android.yml`](../.github/workflows/release-android.yml) (`apksigner` certificate SHA-256 fingerprint check) **unconditionally refuse** to build or publish debug-signed, unsigned, or mismatched-key release APKs.
 
 ### Step 3.1 — Generate Your Production Keystore Once (On Your Local Machine)
 
@@ -88,14 +88,14 @@ In GitHub, open **`Settings → Secrets and variables → Actions → New reposi
 
 Delete `/tmp/keystore.b64` from disk immediately after saving the secret (`rm -f /tmp/keystore.b64`).
 
-### Step 3.3 — Optional Local Release Signing (`android/key.properties`)
+### Step 3.3 — Local Release Signing (`android/key.properties`)
 
-For local `flutter build apk --release` profiling on a physical Android device using your release certificate, create `android/key.properties` locally (already gitignored):
+Every `release` build (`flutter build apk --release` / `assembleRelease` / `bundleRelease`) requires valid production signing credentials (for local performance profiling without production keys, use `flutter run --profile` or `flutter build apk --profile`). To build a signed production release locally, create `android/key.properties` (already gitignored):
 
 ```properties
 storeFile=/absolute/path/to/afterglow-production-release.jks
 storePassword=YOUR_STORE_PASSWORD
-keyAlias=afterglow_release
+keyAlias=afterglow_production_release
 keyPassword=YOUR_KEY_PASSWORD
 ```
 
@@ -107,14 +107,15 @@ Everyday commits to `main` (small bug fixes, internal refactors, test additions,
 
 | Version Format | Meaning & When to Publish | Website Behaviour |
 | :--- | :--- | :--- |
+| **`v0.2.1`** | Signed early-development milestone release (`0.x.y`). | Published as an official signed **Early Development Release** download on the website. |
 | **`v1.0.0`** | First complete, production-ready stable Android MVP release. | Becomes the **Latest Stable Release** download on the website. |
 | **`v1.0.1`** | Patch release: important bug-fix or quality-hardening batch with no breaking changes. | Replaces `v1.0.0` as the **Latest Stable Release** download. |
 | **`v1.1.0`** | Minor feature release: completed milestone or substantial user-facing capability. | Replaces earlier `v1.0.x` builds as the **Latest Stable Release**. |
 | **`v2.0.0`** | Major release: major architectural evolution or breaking data/platform requirement change. | Replaces `v1.x` builds as the **Latest Stable Release**. |
-| **`v1.1.0-rc.1`** | Pre-release / release candidate (`-alpha`, `-beta`, `-rc`). | Published on GitHub Releases with `--prerelease`; **ignored** by the website's stable download button. |
+| **`v1.1.0-rc.1`** | Pre-release / release candidate (`-alpha`, `-beta`, `-rc`). | Published on GitHub Releases with `--prerelease`; **ignored** by the website's primary download button. |
 
 **Automatic Monotonic Android `versionCode`:**
-`release-android.yml` computes `--build-name` and `--build-number` directly from the Git tag (`MAJOR * 100000 + MINOR * 1000 + PATCH * 10`: e.g. `v1.0.0 → 100000`, `v1.0.1 → 100010`, `v1.1.0 → 101000`), guaranteeing Android always permits clean in-place upgrades without requiring manual edits to `pubspec.yaml` before tagging.
+`release-android.yml` computes `--build-name` and `--build-number` directly from the Git tag (`MAJOR * 100000 + MINOR * 1000 + PATCH * 10`: e.g. `v0.2.1 → 2010`, `v1.0.0 → 100000`, `v1.0.1 → 100010`, `v1.1.0 → 101000`), guaranteeing Android always permits clean in-place upgrades without requiring manual edits to `pubspec.yaml` before tagging.
 
 ---
 
@@ -131,7 +132,7 @@ git push origin v1.0.0
 
 What happens automatically on GitHub Actions (`Release Android APK`):
 1. **`verify` job:** Runs `dart format --output=none --set-exit-if-changed .`, `flutter analyze --fatal-infos --fatal-warnings`, `flutter test`, and `node --test scripts/release_pipeline.test.mjs`. If any check fails, the pipeline halts immediately.
-2. **`publish-release` job:** Decodes the signing keystore in ephemeral runner memory, builds `afterglow-v1.0.0-android.apk`, verifies with `apksigner` that the certificate is **not** `CN=Android Debug`, computes `afterglow-v1.0.0-android.apk.sha256`, generates Markdown release notes from commit history since the previous stable tag, publishes the GitHub Release, and deletes the temporary keystore file.
+2. **`publish-release` job:** Decodes the signing keystore in ephemeral runner memory, builds `afterglow-v1.0.0-android.apk`, verifies with `apksigner` that the certificate is **not** `CN=Android Debug` and matches `71:9A:8D:CD:...`, computes `afterglow-v1.0.0-android.apk.sha256`, generates Markdown release notes from commit history since the previous release tag, publishes the GitHub Release, and deletes the temporary keystore file.
 3. **`update-website` job:** Runs `node scripts/build_website.mjs` against the newly published GitHub Release and deploys the updated `release-manifest.json` + static bundle to `https://owdvertsbot.github.io/Afterglow/`.
 
 ---
@@ -139,16 +140,16 @@ What happens automatically on GitHub Actions (`Release Android APK`):
 ## 6. How the Website Keeps the Download Link Up to Date
 
 Version numbers, sizes, dates, checksums, and APK URLs are **never** hardcoded in HTML:
-1. **Static Build Manifest (`data/release-manifest.json`):** Generated by `scripts/build_website.mjs` whenever `update-website` or `deploy-website.yml` runs, filtering strictly to published, non-draft, non-prerelease `vX.Y.Z` (`X >= 1`) releases whose `.apk` filename does not contain `debug` or `unsigned`.
+1. **Static Build Manifest (`data/release-manifest.json`):** Generated by `scripts/build_website.mjs` whenever `update-website` or `deploy-website.yml` runs, filtering strictly to published, non-draft, non-prerelease `vX.Y.Z` releases whose `.apk` filename does not contain `debug` or `unsigned`.
 2. **Progressive Client Refresh (`website/src/app.js`):** Hydrates from `./data/release-manifest.json` immediately on load and performs a lightweight background check against `https://api.github.com/repos/owdvertsbot/Afterglow/releases` so a newly published release is reflected immediately even while the Pages deployment job finishes.
-3. **Pre-`v1.0.0` Honest Fallback:** Until `v1.0.0` is published, `hasStableRelease` is `false` and the website displays a clear pre-release notice rather than offering any debug APK.
+3. **No-Release Honest Fallback:** Until the first signed release is published, `hasStableRelease` is `false` and the website displays a clear pre-release notice rather than offering any debug APK.
 
 ---
 
 ## 7. Troubleshooting & Maintenance
 
 - **Dry-Run Testing Without Publishing a Release:**
-  Trigger **Actions → Release Android APK → Run workflow** (`workflow_dispatch`, e.g. `version_preview = v1.0.0`). This runs the full test suite, verifies the Gradle `-PrequireReleaseSigning=true` guard, audits whether your 4 `ANDROID_KEY*` secrets are present (printing `true`/`false` booleans only), and previews generated release notes in the Actions Summary without creating a tag or release.
+  Trigger **Actions → Release Android APK → Run workflow** (`workflow_dispatch`, e.g. `version_preview = v0.2.1`). This runs the full test suite, verifies the unconditional Gradle `verifyReleaseProductionSigning` guard, verifies keystore & certificate SHA-256 fingerprint access without exposing secrets, and previews generated release notes in the Actions Summary without creating a tag or release.
 - **Release Failed at `Verify Android production signing secrets`:**
   One or more of `ANDROID_KEYSTORE_BASE64`, `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS`, or `ANDROID_KEY_PASSWORD` is missing in `Settings → Secrets and variables → Actions`. Add the missing secret(s) and re-run the failed workflow job.
 - **Release Failed at `Format, Analyze & Test Gate`:**
